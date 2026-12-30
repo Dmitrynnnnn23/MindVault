@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">NodeMind</string>
+    <string name="nav_topics">Темы</string>
+    <string name="nav_graph">Граф</string>
+    <string name="nav_gaps">Пробелы</string>
+    <string name="nav_telegram">Сервисы</string>
+    <string name="action_add_topic">Новая тема</string>
+    <string name="action_save">Сохранить</string>
+    <string name="action_cancel">Отмена</string>
+    <string name="action_delete">Удалить</string>
+    <string name="action_close">Закрыть</string>
+    <string name="action_back">Назад</string>
+    <string name="notification_channel_name">Напоминания о пробелах</string>
+    <string name="notification_channel_desc">Настойчивые напоминания о непонятых вопросах из вашей базы знаний</string>
+</resources>

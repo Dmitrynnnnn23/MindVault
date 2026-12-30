@@ -1,0 +1,6 @@
+{
+  "name": "NodeMind",
+  "description": "Локальная база знаний с графом тем, хранилищем кода, PDF-материалами, настойчивыми напоминаниями о пробелах и автопубликацией в Telegram.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

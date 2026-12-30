@@ -1,0 +1,194 @@
+package com.example.data.preferences
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "nodemind_settings")
+
+enum class LlmProvider(
+    val displayName: String,
+    val defaultBaseUrl: String,
+    val defaultTextModel: String,
+    val defaultImageModel: String
+) {
+    GEMINI(
+        displayName = "Google Gemini API",
+        defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta/",
+        defaultTextModel = "gemini-2.5-flash",
+        defaultImageModel = "gemini-2.5-flash-image"
+    ),
+    OPENAI(
+        displayName = "OpenAI API",
+        defaultBaseUrl = "https://api.openai.com/v1/",
+        defaultTextModel = "gpt-4o-mini",
+        defaultImageModel = "gpt-image-1"
+    ),
+    OPENAI_COMPATIBLE(
+        displayName = "OpenAI-совместимый API",
+        defaultBaseUrl = "https://openrouter.ai/api/v1/",
+        defaultTextModel = "openai/gpt-4o-mini",
+        defaultImageModel = "openai/gpt-image-1"
+    );
+
+    companion object {
+        fun fromName(value: String?): LlmProvider =
+            entries.firstOrNull { it.name == value } ?: GEMINI
+    }
+}
+
+data class UserSettings(
+    val botToken: String = "",
+    val channelId: String = "",
+    val autoPublishDefault: Boolean = true,
+    val includeTopicTags: Boolean = true,
+    val includeCodeSnippetInPost: Boolean = true,
+    val remindersEnabled: Boolean = true,
+    val remindersPerDay: Int = 4,
+    val quietHoursStart: Int = 22,
+    val quietHoursEnd: Int = 9,
+    val minExplanationLength: Int = 80,
+    val llmProvider: LlmProvider = LlmProvider.GEMINI,
+    val llmApiKey: String = "",
+    val llmBaseUrl: String = LlmProvider.GEMINI.defaultBaseUrl,
+    val llmTextModel: String = LlmProvider.GEMINI.defaultTextModel,
+    val llmImageModel: String = LlmProvider.GEMINI.defaultImageModel,
+    val llmKeyVerified: Boolean = false,
+    val llmVerifiedLabel: String = "",
+    val driveConnected: Boolean = false,
+    val driveLastSyncedAt: Long = 0L
+) {
+    val isTelegramConfigured: Boolean
+        get() = botToken.isNotBlank() && channelId.isNotBlank()
+
+    val isLlmConfigured: Boolean
+        get() = llmApiKey.isNotBlank() && llmTextModel.isNotBlank()
+}
+
+class SettingsRepository(private val context: Context) {
+
+    private object Keys {
+        val BOT_TOKEN = stringPreferencesKey("telegram_bot_token")
+        val CHANNEL_ID = stringPreferencesKey("telegram_channel_id")
+        val AUTO_PUBLISH_DEFAULT = booleanPreferencesKey("auto_publish_default")
+        val INCLUDE_TOPIC_TAGS = booleanPreferencesKey("include_topic_tags")
+        val INCLUDE_CODE_IN_POST = booleanPreferencesKey("include_code_in_post")
+        val REMINDERS_ENABLED = booleanPreferencesKey("reminders_enabled")
+        val REMINDERS_PER_DAY = intPreferencesKey("reminders_per_day")
+        val QUIET_HOURS_START = intPreferencesKey("quiet_hours_start")
+        val QUIET_HOURS_END = intPreferencesKey("quiet_hours_end")
+        val MIN_EXPLANATION_LENGTH = intPreferencesKey("min_explanation_length")
+
+        val LLM_PROVIDER = stringPreferencesKey("llm_provider")
+        val LLM_API_KEY = stringPreferencesKey("llm_api_key")
+        val LLM_BASE_URL = stringPreferencesKey("llm_base_url")
+        val LLM_TEXT_MODEL = stringPreferencesKey("llm_text_model")
+        val LLM_IMAGE_MODEL = stringPreferencesKey("llm_image_model")
+        val LLM_KEY_VERIFIED = booleanPreferencesKey("llm_key_verified")
+        val LLM_VERIFIED_LABEL = stringPreferencesKey("llm_verified_label")
+
+        val DRIVE_CONNECTED = booleanPreferencesKey("drive_connected")
+        val DRIVE_LAST_SYNCED_AT = longPreferencesKey("drive_last_synced_at")
+    }
+
+    val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
+        val provider = LlmProvider.fromName(prefs[Keys.LLM_PROVIDER])
+        UserSettings(
+            botToken = prefs[Keys.BOT_TOKEN] ?: "",
+            channelId = prefs[Keys.CHANNEL_ID] ?: "",
+            autoPublishDefault = prefs[Keys.AUTO_PUBLISH_DEFAULT] ?: true,
+            includeTopicTags = prefs[Keys.INCLUDE_TOPIC_TAGS] ?: true,
+            includeCodeSnippetInPost = prefs[Keys.INCLUDE_CODE_IN_POST] ?: true,
+            remindersEnabled = prefs[Keys.REMINDERS_ENABLED] ?: true,
+            remindersPerDay = (prefs[Keys.REMINDERS_PER_DAY] ?: 4).coerceIn(2, 8),
+            quietHoursStart = (prefs[Keys.QUIET_HOURS_START] ?: 22).coerceIn(0, 23),
+            quietHoursEnd = (prefs[Keys.QUIET_HOURS_END] ?: 9).coerceIn(0, 23),
+            minExplanationLength = (prefs[Keys.MIN_EXPLANATION_LENGTH] ?: 80).coerceIn(40, 300),
+            llmProvider = provider,
+            llmApiKey = prefs[Keys.LLM_API_KEY] ?: "",
+            llmBaseUrl = prefs[Keys.LLM_BASE_URL]?.ifBlank { provider.defaultBaseUrl } ?: provider.defaultBaseUrl,
+            llmTextModel = prefs[Keys.LLM_TEXT_MODEL]?.ifBlank { provider.defaultTextModel } ?: provider.defaultTextModel,
+            llmImageModel = prefs[Keys.LLM_IMAGE_MODEL]?.ifBlank { provider.defaultImageModel } ?: provider.defaultImageModel,
+            llmKeyVerified = prefs[Keys.LLM_KEY_VERIFIED] ?: false,
+            llmVerifiedLabel = prefs[Keys.LLM_VERIFIED_LABEL] ?: "",
+            driveConnected = prefs[Keys.DRIVE_CONNECTED] ?: false,
+            driveLastSyncedAt = prefs[Keys.DRIVE_LAST_SYNCED_AT] ?: 0L
+        )
+    }
+
+    suspend fun getSettingsOnce(): UserSettings = settingsFlow.first()
+
+    suspend fun saveTelegramConfig(
+        botToken: String,
+        channelId: String,
+        autoPublishDefault: Boolean,
+        includeTopicTags: Boolean,
+        includeCodeSnippetInPost: Boolean
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.BOT_TOKEN] = botToken.trim()
+            prefs[Keys.CHANNEL_ID] = channelId.trim()
+            prefs[Keys.AUTO_PUBLISH_DEFAULT] = autoPublishDefault
+            prefs[Keys.INCLUDE_TOPIC_TAGS] = includeTopicTags
+            prefs[Keys.INCLUDE_CODE_IN_POST] = includeCodeSnippetInPost
+        }
+    }
+
+    suspend fun saveReminderSettings(
+        remindersEnabled: Boolean,
+        remindersPerDay: Int,
+        quietHoursStart: Int,
+        quietHoursEnd: Int
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.REMINDERS_ENABLED] = remindersEnabled
+            prefs[Keys.REMINDERS_PER_DAY] = remindersPerDay.coerceIn(2, 8)
+            prefs[Keys.QUIET_HOURS_START] = quietHoursStart.coerceIn(0, 23)
+            prefs[Keys.QUIET_HOURS_END] = quietHoursEnd.coerceIn(0, 23)
+        }
+    }
+
+    suspend fun saveMinExplanationLength(length: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.MIN_EXPLANATION_LENGTH] = length.coerceIn(40, 300)
+        }
+    }
+
+    suspend fun saveLlmConfig(
+        provider: LlmProvider,
+        apiKey: String,
+        baseUrl: String,
+        textModel: String,
+        imageModel: String,
+        verified: Boolean,
+        verifiedLabel: String
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LLM_PROVIDER] = provider.name
+            prefs[Keys.LLM_API_KEY] = apiKey.trim()
+            prefs[Keys.LLM_BASE_URL] = baseUrl.trim().ifBlank { provider.defaultBaseUrl }
+            prefs[Keys.LLM_TEXT_MODEL] = textModel.trim().ifBlank { provider.defaultTextModel }
+            prefs[Keys.LLM_IMAGE_MODEL] = imageModel.trim().ifBlank { provider.defaultImageModel }
+            prefs[Keys.LLM_KEY_VERIFIED] = verified
+            prefs[Keys.LLM_VERIFIED_LABEL] = verifiedLabel
+        }
+    }
+
+    suspend fun saveDriveSyncState(connected: Boolean, syncedAt: Long) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DRIVE_CONNECTED] = connected
+            if (syncedAt > 0L) {
+                prefs[Keys.DRIVE_LAST_SYNCED_AT] = syncedAt
+            }
+        }
+    }
+}
