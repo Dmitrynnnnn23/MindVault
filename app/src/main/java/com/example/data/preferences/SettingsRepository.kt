@@ -12,6 +12,9 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "nodemind_settings")
 
@@ -46,6 +49,13 @@ enum class LlmProvider(
     }
 }
 
+data class YoutubeMusicTrack(
+    val id: String,
+    val title: String,
+    val url: String,
+    val videoId: String
+)
+
 data class UserSettings(
     val botToken: String = "",
     val channelId: String = "",
@@ -65,13 +75,20 @@ data class UserSettings(
     val llmKeyVerified: Boolean = false,
     val llmVerifiedLabel: String = "",
     val driveConnected: Boolean = false,
-    val driveLastSyncedAt: Long = 0L
+    val driveLastSyncedAt: Long = 0L,
+    val stoicMusicEnabled: Boolean = true,
+    val activeMusicTrackId: String = AMBIENT_TRACK_ID,
+    val youtubeTracks: List<YoutubeMusicTrack> = emptyList()
 ) {
     val isTelegramConfigured: Boolean
         get() = botToken.isNotBlank() && channelId.isNotBlank()
 
     val isLlmConfigured: Boolean
         get() = llmApiKey.isNotBlank() && llmTextModel.isNotBlank()
+
+    companion object {
+        const val AMBIENT_TRACK_ID = "ambient"
+    }
 }
 
 class SettingsRepository(private val context: Context) {
@@ -98,10 +115,15 @@ class SettingsRepository(private val context: Context) {
 
         val DRIVE_CONNECTED = booleanPreferencesKey("drive_connected")
         val DRIVE_LAST_SYNCED_AT = longPreferencesKey("drive_last_synced_at")
+
+        val STOIC_MUSIC_ENABLED = booleanPreferencesKey("stoic_music_enabled")
+        val ACTIVE_MUSIC_TRACK_ID = stringPreferencesKey("active_music_track_id")
+        val YOUTUBE_TRACKS_JSON = stringPreferencesKey("youtube_tracks_json")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
         val provider = LlmProvider.fromName(prefs[Keys.LLM_PROVIDER])
+        val tracks = decodeYoutubeTracks(prefs[Keys.YOUTUBE_TRACKS_JSON].orEmpty())
         UserSettings(
             botToken = prefs[Keys.BOT_TOKEN] ?: "",
             channelId = prefs[Keys.CHANNEL_ID] ?: "",
@@ -121,7 +143,10 @@ class SettingsRepository(private val context: Context) {
             llmKeyVerified = prefs[Keys.LLM_KEY_VERIFIED] ?: false,
             llmVerifiedLabel = prefs[Keys.LLM_VERIFIED_LABEL] ?: "",
             driveConnected = prefs[Keys.DRIVE_CONNECTED] ?: false,
-            driveLastSyncedAt = prefs[Keys.DRIVE_LAST_SYNCED_AT] ?: 0L
+            driveLastSyncedAt = prefs[Keys.DRIVE_LAST_SYNCED_AT] ?: 0L,
+            stoicMusicEnabled = prefs[Keys.STOIC_MUSIC_ENABLED] ?: true,
+            activeMusicTrackId = prefs[Keys.ACTIVE_MUSIC_TRACK_ID] ?: UserSettings.AMBIENT_TRACK_ID,
+            youtubeTracks = tracks
         )
     }
 
@@ -190,5 +215,77 @@ class SettingsRepository(private val context: Context) {
                 prefs[Keys.DRIVE_LAST_SYNCED_AT] = syncedAt
             }
         }
+    }
+
+    suspend fun setStoicMusicEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.STOIC_MUSIC_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setActiveMusicTrackId(trackId: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ACTIVE_MUSIC_TRACK_ID] = trackId
+        }
+    }
+
+    suspend fun addYoutubeTrack(title: String, url: String, videoId: String) {
+        context.dataStore.edit { prefs ->
+            val current = decodeYoutubeTracks(prefs[Keys.YOUTUBE_TRACKS_JSON].orEmpty())
+            val newTrack = YoutubeMusicTrack(
+                id = UUID.randomUUID().toString(),
+                title = title.trim(),
+                url = url.trim(),
+                videoId = videoId.trim()
+            )
+            prefs[Keys.YOUTUBE_TRACKS_JSON] = encodeYoutubeTracks(current + newTrack)
+            prefs[Keys.ACTIVE_MUSIC_TRACK_ID] = newTrack.id
+            prefs[Keys.STOIC_MUSIC_ENABLED] = true
+        }
+    }
+
+    suspend fun removeYoutubeTrack(trackId: String) {
+        context.dataStore.edit { prefs ->
+            val current = decodeYoutubeTracks(prefs[Keys.YOUTUBE_TRACKS_JSON].orEmpty())
+            val updated = current.filterNot { it.id == trackId }
+            prefs[Keys.YOUTUBE_TRACKS_JSON] = encodeYoutubeTracks(updated)
+            if (prefs[Keys.ACTIVE_MUSIC_TRACK_ID] == trackId) {
+                prefs[Keys.ACTIVE_MUSIC_TRACK_ID] = UserSettings.AMBIENT_TRACK_ID
+            }
+        }
+    }
+
+    private fun decodeYoutubeTracks(raw: String): List<YoutubeMusicTrack> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    val title = obj.optString("title")
+                    val url = obj.optString("url")
+                    val videoId = obj.optString("videoId")
+                    if (id.isNotBlank() && videoId.isNotBlank()) {
+                        add(YoutubeMusicTrack(id = id, title = title, url = url, videoId = videoId))
+                    }
+                }
+            }
+        }.getOrElse { emptyList() }
+    }
+
+    private fun encodeYoutubeTracks(tracks: List<YoutubeMusicTrack>): String {
+        val arr = JSONArray()
+        tracks.forEach { t ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", t.id)
+                    put("title", t.title)
+                    put("url", t.url)
+                    put("videoId", t.videoId)
+                }
+            )
+        }
+        return arr.toString()
     }
 }

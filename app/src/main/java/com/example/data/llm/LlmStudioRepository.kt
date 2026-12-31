@@ -3,10 +3,14 @@ package com.example.data.llm
 import android.content.Context
 import android.util.Base64
 import com.example.data.local.AiArtifactKind
+import com.example.data.local.GapWithTopic
 import com.example.data.local.KnowledgeGapEntity
 import com.example.data.local.NodeMindDao
+import com.example.data.local.NoteBlockCodec
 import com.example.data.local.TopicAiArtifactEntity
 import com.example.data.local.TopicEntity
+import com.example.data.local.TopicLinkEntity
+import com.example.data.local.TopicType
 import com.example.data.preferences.LlmProvider
 import com.example.data.preferences.SettingsRepository
 import com.example.data.preferences.UserSettings
@@ -32,6 +36,40 @@ sealed interface LlmKeyValidationResult {
 
     data class Invalid(val errorMessage: String) : LlmKeyValidationResult
 }
+
+data class LlmGraphBuildOutcome(
+    val succeeded: Boolean,
+    val addedLinksCount: Int,
+    val message: String
+)
+
+data class SuggestedTopicItem(
+    val id: String,
+    val title: String,
+    val type: TopicType,
+    val difficulty: Int,
+    val reason: String
+)
+
+data class DiagnosticQuestionItem(
+    val id: String,
+    val question: String,
+    val topicId: Long?,
+    val topicTitle: String,
+    val focusLabel: String
+)
+
+data class LlmLearningSuggestions(
+    val topics: List<SuggestedTopicItem> = emptyList(),
+    val questions: List<DiagnosticQuestionItem> = emptyList(),
+    val generatedAt: Long = 0L
+)
+
+data class LlmSuggestionsOutcome(
+    val succeeded: Boolean,
+    val suggestions: LlmLearningSuggestions?,
+    val message: String
+)
 
 data class LlmOperationOutcome(
     val succeeded: Boolean,
@@ -216,14 +254,17 @@ class LlmStudioRepository(
         val userPrompt = buildString {
             appendLine("Тема: ${topic.title}")
             appendLine("Категория: ${topic.type.displayName} | Сложность: ${topic.difficulty}/5")
-            if (topic.whatLearned.isNotBlank()) {
-                appendLine("\nЧто выучил:\n${topic.whatLearned.take(1500)}")
+            val learnedPlain = NoteBlockCodec.toPlainText(topic.whatLearned)
+            val understoodPlain = NoteBlockCodec.toPlainText(topic.whatUnderstood)
+            val thoughtsPlain = NoteBlockCodec.toPlainText(topic.thoughts)
+            if (learnedPlain.isNotBlank()) {
+                appendLine("\nЧто выучил:\n${learnedPlain.take(1500)}")
             }
-            if (topic.whatUnderstood.isNotBlank()) {
-                appendLine("\nЧто понял своими словами:\n${topic.whatUnderstood.take(1500)}")
+            if (understoodPlain.isNotBlank()) {
+                appendLine("\nЧто понял своими словами:\n${understoodPlain.take(1500)}")
             }
-            if (topic.thoughts.isNotBlank()) {
-                appendLine("\nМои мысли:\n${topic.thoughts.take(800)}")
+            if (thoughtsPlain.isNotBlank()) {
+                appendLine("\nМои мысли:\n${thoughtsPlain.take(800)}")
             }
             appendLine("\nВопросы и пробелы:\n$gapsSummary")
             if (customFocus.isNotBlank()) {
@@ -293,8 +334,10 @@ class LlmStudioRepository(
 
         val userPrompt = buildString {
             appendLine("Тема: ${topic.title} (${topic.type.displayName})")
-            if (topic.whatLearned.isNotBlank()) appendLine("Что выучил: ${topic.whatLearned.take(900)}")
-            if (topic.whatUnderstood.isNotBlank()) appendLine("Что понял: ${topic.whatUnderstood.take(900)}")
+            val learnedPlain = NoteBlockCodec.toPlainText(topic.whatLearned)
+            val understoodPlain = NoteBlockCodec.toPlainText(topic.whatUnderstood)
+            if (learnedPlain.isNotBlank()) appendLine("Что выучил: ${learnedPlain.take(900)}")
+            if (understoodPlain.isNotBlank()) appendLine("Что понял: ${understoodPlain.take(900)}")
             if (existingArtifact != null) {
                 appendLine("\nТекущий JSON диаграммы:\n${existingArtifact.content}")
                 appendLine("\nПравки от пользователя (переделай диаграмму по этим замечаниям):\n$userInstruction")
@@ -381,8 +424,9 @@ class LlmStudioRepository(
             append("Clean modern dark-tech educational visual illustration explaining the concept: ")
             append(topic.title)
             append(" (").append(topic.type.displayName).append("). ")
-            if (topic.whatUnderstood.isNotBlank()) {
-                append("Core idea: ").append(topic.whatUnderstood.take(280)).append(". ")
+            val understoodPlain = NoteBlockCodec.toPlainText(topic.whatUnderstood)
+            if (understoodPlain.isNotBlank()) {
+                append("Core idea: ").append(understoodPlain.take(280)).append(". ")
             }
             if (existingArtifact != null && existingArtifact.promptOrInput.isNotBlank()) {
                 append("Previous visual prompt: ").append(existingArtifact.promptOrInput.take(240)).append(". ")
@@ -436,6 +480,269 @@ class LlmStudioRepository(
                 message = "Ошибка генерации картинки: ${e.localizedMessage ?: "ошибка API"}"
             )
         }
+    }
+
+    suspend fun autoBuildKnowledgeGraph(
+        topics: List<TopicEntity>,
+        existingLinks: List<TopicLinkEntity>
+    ): LlmGraphBuildOutcome = withContext(Dispatchers.IO) {
+        val settings = settingsRepository.getSettingsOnce()
+        if (!settings.isLlmConfigured) {
+            return@withContext LlmGraphBuildOutcome(
+                succeeded = false,
+                addedLinksCount = 0,
+                message = "Подключите LLM в разделе «Сервисы» для автопостроения графа"
+            )
+        }
+        if (topics.size < 2) {
+            return@withContext LlmGraphBuildOutcome(
+                succeeded = true,
+                addedLinksCount = 0,
+                message = "Добавьте минимум 2 темы, чтобы LLM построила связи"
+            )
+        }
+
+        val systemPrompt = """
+            Ты архитектор графа знаний. Найди смысловые связи между учебными темами пользователя.
+            Верни ТОЛЬКО валидный JSON без markdown и пояснений:
+            {
+              "links": [
+                {"sourceId": 1, "targetId": 2, "relationLabel": "основано на"}
+              ]
+            }
+            Правила:
+            - Используй ТОЛЬКО существующие числовые id из списка тем.
+            - Не создавай петли (sourceId != targetId) и не дублируй уже существующие связи.
+            - Подписи relationLabel короткие на русском (2-3 слова): "основано на", "применяется в", "связано с", "обобщает", "усиливает", "контрастирует с".
+            - Предложи до 10 наиболее содержательных новых связей.
+        """.trimIndent()
+
+        val topicsBlock = topics.take(30).joinToString("\n") { t ->
+            val snippet = NoteBlockCodec.toPlainText(t.whatUnderstood)
+                .ifBlank { NoteBlockCodec.toPlainText(t.whatLearned) }
+                .take(160)
+                .replace("\n", " ")
+            "id=${t.id} | «${t.title}» | категория=${t.type.displayName} | сложность=${t.difficulty}/5" +
+                if (snippet.isNotBlank()) " | суть: $snippet" else ""
+        }
+        val existingBlock = if (existingLinks.isEmpty()) {
+            "нет"
+        } else {
+            existingLinks.joinToString(", ") { "${it.sourceTopicId}->${it.targetTopicId} (${it.relationLabel})" }
+        }
+
+        val userPrompt = """
+            Темы:
+            $topicsBlock
+
+            Уже существующие связи:
+            $existingBlock
+        """.trimIndent()
+
+        return@withContext try {
+            val result = callTextLlm(settings, systemPrompt, userPrompt)
+            val cleanedJson = extractJsonObjectString(result.text)
+                ?: return@withContext LlmGraphBuildOutcome(
+                    succeeded = false,
+                    addedLinksCount = 0,
+                    message = "LLM вернула некорректный формат связей графа"
+                )
+            val root = JSONObject(cleanedJson)
+            val linksArr = root.optJSONArray("links") ?: JSONArray()
+            val validIds = topics.map { it.id }.toSet()
+            val existingPairs = existingLinks.map {
+                minOf(it.sourceTopicId, it.targetTopicId) to maxOf(it.sourceTopicId, it.targetTopicId)
+            }.toMutableSet()
+
+            var inserted = 0
+            for (i in 0 until linksArr.length()) {
+                val obj = linksArr.optJSONObject(i) ?: continue
+                val src = obj.optLong("sourceId", -1L)
+                val dst = obj.optLong("targetId", -1L)
+                val label = obj.optString("relationLabel", "связано с").trim().ifBlank { "связано с" }.take(32)
+                if (src !in validIds || dst !in validIds || src == dst) continue
+                val pair = minOf(src, dst) to maxOf(src, dst)
+                if (pair in existingPairs) continue
+                existingPairs.add(pair)
+                dao.insertLink(
+                    TopicLinkEntity(
+                        sourceTopicId = src,
+                        targetTopicId = dst,
+                        relationLabel = label
+                    )
+                )
+                inserted++
+            }
+            LlmGraphBuildOutcome(
+                succeeded = true,
+                addedLinksCount = inserted,
+                message = if (inserted > 0) {
+                    "LLM добавила связей в граф: $inserted"
+                } else {
+                    "Граф знаний уже актуален"
+                }
+            )
+        } catch (e: Exception) {
+            LlmGraphBuildOutcome(
+                succeeded = false,
+                addedLinksCount = 0,
+                message = "Ошибка автопостроения графа: ${e.localizedMessage ?: "ошибка API"}"
+            )
+        }
+    }
+
+    suspend fun generateLearningSuggestions(
+        topics: List<TopicEntity>,
+        openGaps: List<GapWithTopic>
+    ): LlmSuggestionsOutcome = withContext(Dispatchers.IO) {
+        val settings = settingsRepository.getSettingsOnce()
+        if (!settings.isLlmConfigured) {
+            return@withContext LlmSuggestionsOutcome(
+                succeeded = false,
+                suggestions = null,
+                message = "Подключите LLM в разделе «Сервисы»"
+            )
+        }
+
+        val systemPrompt = """
+            Ты наставник по глубокому обучению. Проанализируй темы и пробелы ученика и верни ТОЛЬКО валидный JSON без markdown:
+            {
+              "suggestedTopics": [
+                {
+                  "title": "Короткое название новой темы",
+                  "type": "ECONOMICS | PSYCHOLOGY | MATH | PROGRAMMING_ALGORITHMS | MACHINE_LEARNING",
+                  "difficulty": 3,
+                  "reason": "1 короткая фраза, зачем изучить эту тему следующей"
+                }
+              ],
+              "diagnosticQuestions": [
+                {
+                  "question": "Конкретный вопрос для самопроверки: понимает ли ученик эту идею?",
+                  "topicId": 1,
+                  "topicTitle": "Название темы",
+                  "focusLabel": "Проверка понимания"
+                }
+              ]
+            }
+            Правила:
+            - Предложи 3 новые темы (не повторяй существующие названия), которые логично расширяют знания ученика.
+            - Предложи 4 острых вопроса для самодиагностики (по существующим темам или смежным фундаментальным концепциям), на которые ученик сможет ответить «Понимаю» или «Не понимаю».
+            - Если у ученика пока нет тем — предложи 3 сильные базовые темы и 4 фундаментальных вопроса для старта.
+            - focusLabel: либо "Проверка понимания", либо "Вероятный пробел".
+            - Пиши всё лаконично на русском.
+        """.trimIndent()
+
+        val topicsBlock = if (topics.isEmpty()) {
+            "Пока нет сохранённых тем."
+        } else {
+            topics.take(25).joinToString("\n") { t ->
+                val learned = NoteBlockCodec.toPlainText(t.whatLearned).take(140).replace("\n", " ")
+                val understood = NoteBlockCodec.toPlainText(t.whatUnderstood).take(140).replace("\n", " ")
+                "id=${t.id} | «${t.title}» (${t.type.name}, сложность ${t.difficulty}/5)" +
+                    (if (learned.isNotBlank()) " | выучил: $learned" else "") +
+                    (if (understood.isNotBlank()) " | понял: $understood" else "")
+            }
+        }
+        val gapsBlock = if (openGaps.isEmpty()) {
+            "Открытых пробелов нет."
+        } else {
+            openGaps.take(10).joinToString("\n") { g ->
+                "- [${g.topicTitle}] ${g.gap.question.take(120)}"
+            }
+        }
+
+        val userPrompt = """
+            Текущие темы ученика:
+            $topicsBlock
+
+            Открытые пробелы:
+            $gapsBlock
+        """.trimIndent()
+
+        return@withContext try {
+            val result = callTextLlm(settings, systemPrompt, userPrompt)
+            val cleanedJson = extractJsonObjectString(result.text)
+                ?: return@withContext LlmSuggestionsOutcome(
+                    succeeded = false,
+                    suggestions = null,
+                    message = "LLM вернула некорректный формат рекомендаций"
+                )
+            val root = JSONObject(cleanedJson)
+            val topicsArr = root.optJSONArray("suggestedTopics") ?: JSONArray()
+            val questionsArr = root.optJSONArray("diagnosticQuestions") ?: JSONArray()
+            val validTopicIds = topics.associateBy { it.id }
+
+            val suggestedTopics = buildList {
+                for (i in 0 until topicsArr.length()) {
+                    val obj = topicsArr.optJSONObject(i) ?: continue
+                    val title = obj.optString("title").trim()
+                    if (title.isBlank()) continue
+                    val rawType = obj.optString("type").trim().uppercase()
+                    val parsedType = TopicType.entries.firstOrNull { it.name == rawType }
+                        ?: TopicType.PROGRAMMING_ALGORITHMS
+                    val diff = obj.optInt("difficulty", 3).coerceIn(1, 5)
+                    val reason = obj.optString("reason").trim().ifBlank { "Логичный следующий шаг" }
+                    add(
+                        SuggestedTopicItem(
+                            id = UUID.randomUUID().toString(),
+                            title = title,
+                            type = parsedType,
+                            difficulty = diff,
+                            reason = reason
+                        )
+                    )
+                }
+            }.take(4)
+
+            val diagnosticQuestions = buildList {
+                for (i in 0 until questionsArr.length()) {
+                    val obj = questionsArr.optJSONObject(i) ?: continue
+                    val q = obj.optString("question").trim()
+                    if (q.isBlank()) continue
+                    val rawTid = obj.optLong("topicId", -1L)
+                    val matchedTopic = validTopicIds[rawTid]
+                    val tTitle = matchedTopic?.title ?: obj.optString("topicTitle").trim().ifBlank { "Общее" }
+                    val focus = obj.optString("focusLabel").trim().ifBlank { "Проверка понимания" }
+                    add(
+                        DiagnosticQuestionItem(
+                            id = UUID.randomUUID().toString(),
+                            question = q,
+                            topicId = matchedTopic?.id,
+                            topicTitle = tTitle,
+                            focusLabel = focus
+                        )
+                    )
+                }
+            }.take(5)
+
+            val bundle = LlmLearningSuggestions(
+                topics = suggestedTopics,
+                questions = diagnosticQuestions,
+                generatedAt = System.currentTimeMillis()
+            )
+            LlmSuggestionsOutcome(
+                succeeded = true,
+                suggestions = bundle,
+                message = "ИИ обновил рекомендации тем и вопросов"
+            )
+        } catch (e: Exception) {
+            LlmSuggestionsOutcome(
+                succeeded = false,
+                suggestions = null,
+                message = "Ошибка ИИ-рекомендаций: ${e.localizedMessage ?: "ошибка API"}"
+            )
+        }
+    }
+
+    private fun extractJsonObjectString(raw: String): String? {
+        val cleaned = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val start = cleaned.indexOf('{')
+        val end = cleaned.lastIndexOf('}')
+        return if (start >= 0 && end > start) cleaned.substring(start, end + 1) else null
     }
 
     suspend fun deleteArtifact(artifact: TopicAiArtifactEntity) = withContext(Dispatchers.IO) {

@@ -34,14 +34,18 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.AddLink
-import androidx.compose.material.icons.rounded.CenterFocusStrong
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.AddLink
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CenterFocusStrong
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.MusicOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -68,20 +72,27 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.content.res.ResourcesCompat
+import com.example.R
 import com.example.data.local.TopicEntity
 import com.example.data.local.TopicLinkEntity
 import com.example.data.local.TopicType
 import com.example.data.local.TopicWithCounts
 import com.example.ui.components.DifficultyMeter
+import com.example.ui.components.ElevatedPrimaryButton
+import com.example.ui.components.OutlinedIconRing
 import com.example.ui.components.TechCard
 import com.example.ui.components.TopicTypeBadge
+import com.example.ui.components.buttonDepthShadow
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CoralRedAccent
 import com.example.ui.theme.CyanAccent
+import com.example.ui.theme.DividerHairline
 import com.example.ui.theme.IndigoAccent
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SurfaceCard
@@ -89,6 +100,7 @@ import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.WhiteAccent
 import com.example.ui.theme.topicTypeColor
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -100,6 +112,11 @@ import kotlin.math.sin
 fun KnowledgeGraphScreen(
     topics: List<TopicWithCounts>,
     links: List<TopicLinkEntity>,
+    isLlmConfigured: Boolean,
+    isAutoGraphBusy: Boolean,
+    stoicMusicEnabled: Boolean,
+    onAutoBuildGraph: (force: Boolean) -> Unit,
+    onOpenMusicDialog: () -> Unit,
     onOpenTopic: (Long) -> Unit,
     onCreateLink: (sourceId: Long, targetId: Long, label: String) -> Unit,
     onDeleteLink: (Long) -> Unit,
@@ -111,6 +128,13 @@ fun KnowledgeGraphScreen(
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
+
+    // Automatically build knowledge graph edges via LLM whenever LLM is connected
+    LaunchedEffect(isLlmConfigured, topics.size) {
+        if (isLlmConfigured && topics.size >= 2) {
+            onAutoBuildGraph(false)
+        }
+    }
 
     val visibleTopics = remember(topics, filterType) {
         if (filterType == null) topics else topics.filter { it.topic.type == filterType }
@@ -211,19 +235,25 @@ fun KnowledgeGraphScreen(
         label = "pulse_scale"
     )
 
-    val labelPaint = remember {
+    val context = LocalContext.current
+    val monoTypeface = remember(context) {
+        runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono) }.getOrNull()
+            ?: Typeface.MONOSPACE
+    }
+    val labelPaint = remember(monoTypeface) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = TextPrimary.toArgb()
-            textSize = 31f
+            textSize = 30f
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            typeface = Typeface.create(monoTypeface, Typeface.BOLD)
         }
     }
-    val edgeLabelPaint = remember {
+    val edgeLabelPaint = remember(monoTypeface) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = TextSecondary.toArgb()
-            textSize = 24f
+            textSize = 23f
             textAlign = Paint.Align.CENTER
+            typeface = monoTypeface
         }
     }
 
@@ -252,11 +282,12 @@ fun KnowledgeGraphScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Hub,
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.Hub,
                             contentDescription = null,
-                            tint = IndigoAccent,
-                            modifier = Modifier.size(36.dp)
+                            tint = CyanAccent,
+                            ringSize = 48.dp,
+                            iconSize = 24.dp
                         )
                         Text(
                             text = if (topics.isEmpty()) "Граф знаний пока пуст" else "Нет узлов для этого фильтра",
@@ -479,18 +510,24 @@ fun KnowledgeGraphScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = SurfaceCard.copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, BorderSubtle)
+                    shape = RoundedCornerShape(12.dp),
+                    color = SurfaceCard.copy(alpha = 0.94f),
+                    border = BorderStroke(0.5.dp, DividerHairline)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Rounded.Hub, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(18.dp))
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.Hub,
+                            contentDescription = null,
+                            tint = CyanAccent,
+                            ringSize = 26.dp,
+                            iconSize = 14.dp
+                        )
                         Text(
-                            text = "Узлов: ${visibleTopics.size} · Связей: ${visibleLinks.size}",
+                            text = "${visibleTopics.size} узлов · ${visibleLinks.size} связей",
                             style = MaterialTheme.typography.labelMedium,
                             color = TextPrimary
                         )
@@ -500,8 +537,61 @@ fun KnowledgeGraphScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = SurfaceCard.copy(alpha = 0.92f),
-                        border = BorderStroke(1.dp, BorderSubtle)
+                        color = SurfaceCard.copy(alpha = 0.94f),
+                        border = BorderStroke(0.5.dp, DividerHairline),
+                        modifier = Modifier.buttonDepthShadow(shape = RoundedCornerShape(12.dp), elevation = 6.dp)
+                    ) {
+                        IconButton(
+                            onClick = onOpenMusicDialog,
+                            modifier = Modifier.testTag("graph_music_button")
+                        ) {
+                            OutlinedIconRing(
+                                imageVector = if (stoicMusicEnabled) Icons.Outlined.MusicNote else Icons.Outlined.MusicOff,
+                                contentDescription = "Стоическая музыка",
+                                tint = if (stoicMusicEnabled) CyanAccent else TextMuted,
+                                ringSize = 32.dp,
+                                iconSize = 17.dp
+                            )
+                        }
+                    }
+
+                    if (isLlmConfigured && topics.size >= 2) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = SurfaceCard.copy(alpha = 0.94f),
+                            border = BorderStroke(0.75.dp, CyanAccent.copy(alpha = 0.55f)),
+                            modifier = Modifier.buttonDepthShadow(shape = RoundedCornerShape(12.dp), elevation = 8.dp)
+                        ) {
+                            IconButton(
+                                onClick = { onAutoBuildGraph(true) },
+                                enabled = !isAutoGraphBusy,
+                                modifier = Modifier.testTag("graph_llm_autobuild_button")
+                            ) {
+                                if (isAutoGraphBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = CyanAccent
+                                    )
+                                } else {
+                                    OutlinedIconRing(
+                                        imageVector = Icons.Outlined.AutoAwesome,
+                                        contentDescription = "Автопостроение графа через LLM",
+                                        tint = CyanAccent,
+                                        ringColor = WhiteAccent.copy(alpha = 0.65f),
+                                        ringSize = 32.dp,
+                                        iconSize = 17.dp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SurfaceCard.copy(alpha = 0.94f),
+                        border = BorderStroke(0.5.dp, DividerHairline),
+                        modifier = Modifier.buttonDepthShadow(shape = RoundedCornerShape(12.dp), elevation = 6.dp)
                     ) {
                         IconButton(
                             onClick = {
@@ -510,17 +600,20 @@ fun KnowledgeGraphScreen(
                             },
                             modifier = Modifier.testTag("graph_reset_camera_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CenterFocusStrong,
+                            OutlinedIconRing(
+                                imageVector = Icons.Outlined.CenterFocusStrong,
                                 contentDescription = "Центрировать граф",
-                                tint = CyanAccent
+                                tint = TextPrimary,
+                                ringSize = 32.dp,
+                                iconSize = 17.dp
                             )
                         }
                     }
                     if (topics.size >= 2) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = CyanAccent
+                            color = WhiteAccent,
+                            modifier = Modifier.buttonDepthShadow(shape = RoundedCornerShape(12.dp), elevation = 10.dp)
                         ) {
                             IconButton(
                                 onClick = {
@@ -528,10 +621,13 @@ fun KnowledgeGraphScreen(
                                 },
                                 modifier = Modifier.testTag("graph_add_link_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AddLink,
+                                OutlinedIconRing(
+                                    imageVector = Icons.Outlined.AddLink,
                                     contentDescription = "Добавить связь между темами",
-                                    tint = ObsidianBg
+                                    tint = ObsidianBg,
+                                    ringColor = ObsidianBg.copy(alpha = 0.35f),
+                                    ringSize = 32.dp,
+                                    iconSize = 17.dp
                                 )
                             }
                         }
@@ -600,7 +696,13 @@ fun KnowledgeGraphScreen(
                     ) {
                         TopicTypeBadge(type = item.topic.type)
                         IconButton(onClick = { selectedTopicId = null }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Скрыть карточку", tint = TextSecondary)
+                            OutlinedIconRing(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Скрыть карточку",
+                                tint = TextSecondary,
+                                ringSize = 30.dp,
+                                iconSize = 16.dp
+                            )
                         }
                     }
                     Text(
@@ -640,11 +742,12 @@ fun KnowledgeGraphScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     IconButton(onClick = { onDeleteLink(lnk.id) }) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Delete,
+                                        OutlinedIconRing(
+                                            imageVector = Icons.Outlined.Delete,
                                             contentDescription = "Удалить связь",
                                             tint = TextMuted,
-                                            modifier = Modifier.size(16.dp)
+                                            ringSize = 28.dp,
+                                            iconSize = 15.dp
                                         )
                                     }
                                 }
@@ -659,22 +762,34 @@ fun KnowledgeGraphScreen(
                     ) {
                         OutlinedButton(
                             onClick = { showCreateLinkDialogFor = item.topic.id },
-                            modifier = Modifier.weight(1f),
-                            border = BorderStroke(1.dp, IndigoAccent)
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .buttonDepthShadow(shape = RoundedCornerShape(12.dp), elevation = 6.dp),
+                            border = BorderStroke(0.75.dp, WhiteAccent.copy(alpha = 0.35f))
                         ) {
-                            Icon(Icons.Rounded.AddLink, contentDescription = null, tint = IndigoAccent, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Связать", color = IndigoAccent)
-                        }
-                        Button(
-                            onClick = { onOpenTopic(item.topic.id) },
-                            modifier = Modifier.weight(1.2f),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = CyanAccent,
-                                contentColor = ObsidianBg
+                            OutlinedIconRing(
+                                imageVector = Icons.Outlined.AddLink,
+                                contentDescription = null,
+                                tint = TextPrimary,
+                                ringSize = 24.dp,
+                                iconSize = 14.dp
                             )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Связать", color = TextPrimary)
+                        }
+                        ElevatedPrimaryButton(
+                            onClick = { onOpenTopic(item.topic.id) },
+                            modifier = Modifier.weight(1.2f)
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                            OutlinedIconRing(
+                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                contentDescription = null,
+                                tint = ObsidianBg,
+                                ringColor = ObsidianBg.copy(alpha = 0.38f),
+                                ringSize = 24.dp,
+                                iconSize = 14.dp
+                            )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Открыть тему")
                         }

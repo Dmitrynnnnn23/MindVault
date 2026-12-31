@@ -1,6 +1,9 @@
 package com.example.ui.components
 
 import android.app.Activity
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,7 +15,38 @@ import androidx.compose.ui.platform.LocalContext
 import com.example.data.drive.GoogleDriveSyncRepository
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
+import java.security.MessageDigest
+
+/**
+ * Computes the SHA-1 signing certificate fingerprint of the currently installed APK
+ * so the user can register an Android OAuth 2.0 Client ID for locally built APKs.
+ */
+fun getAppSigningSha1(context: Context): String {
+    return runCatching {
+        val pm = context.packageManager
+        val pkgName = context.packageName
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNING_CERTIFICATES)
+            val signingInfo = info.signingInfo
+            if (signingInfo == null) {
+                emptyArray()
+            } else if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(pkgName, PackageManager.GET_SIGNATURES).signatures ?: emptyArray()
+        }
+        val certBytes = signatures.firstOrNull()?.toByteArray() ?: return@runCatching ""
+        val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+        digest.joinToString(":") { b -> String.format("%02X", b) }
+    }.getOrDefault("")
+}
 
 /**
  * Launches Google Play Services OAuth2 AuthorizationClient for the narrow
@@ -34,20 +68,30 @@ fun rememberGoogleDriveSyncLauncher(
     val consentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { activityResult ->
-        if (activityResult.resultCode != Activity.RESULT_OK) {
-            currentOnError("Авторизация Google Диска отменена")
-            return@rememberLauncherForActivityResult
+        // Always attempt to inspect the intent even on RESULT_CANCELED to surface Play Services OAuth errors
+        val parsed = runCatching {
+            authorizationClient.getAuthorizationResultFromIntent(activityResult.data)
         }
-        try {
-            val authResult = authorizationClient.getAuthorizationResultFromIntent(activityResult.data)
-            val token = authResult.accessToken
-            if (!token.isNullOrBlank()) {
-                currentOnToken(token)
-            } else {
-                currentOnError("Google не вернул токен доступа к Диску")
+        if (activityResult.resultCode == Activity.RESULT_OK) {
+            parsed.onSuccess { authResult ->
+                val token = authResult.accessToken
+                if (!token.isNullOrBlank()) {
+                    currentOnToken(token)
+                } else {
+                    currentOnError("Google не вернул токен доступа к Диску")
+                }
+            }.onFailure { e ->
+                currentOnError(formatDriveAuthError(e))
             }
-        } catch (e: Exception) {
-            currentOnError("Ошибка получения токена Google Диска: ${e.localizedMessage ?: "неизвестно"}")
+        } else {
+            val exception = parsed.exceptionOrNull()
+            if (exception is ApiException) {
+                currentOnError(formatDriveAuthError(exception))
+            } else {
+                currentOnError(
+                    "Google отклонил авторизацию (частая причина для локального APK — не добавлен Android OAuth-клиент с вашим SHA-1 в Google Cloud Console). Скопируйте SHA-1 в карточке Google Диска."
+                )
+            }
         }
     }
 
@@ -81,8 +125,24 @@ fun rememberGoogleDriveSyncLauncher(
                     }
                 }
                 .addOnFailureListener { e ->
-                    currentOnError("Не удалось подключиться к Google Диску: ${e.localizedMessage ?: "проверьте Google Play Services и аккаунт"}")
+                    currentOnError(formatDriveAuthError(e))
                 }
         }
     }
+}
+
+private fun formatDriveAuthError(e: Throwable): String {
+    if (e is ApiException) {
+        return when (e.statusCode) {
+            CommonStatusCodes.DEVELOPER_ERROR ->
+                "Ошибка OAuth (код 10): добавьте Android OAuth-клиент для com.aistudio.nodemind.kxqtrv и SHA-1 этого APK в Google Cloud Console."
+            CommonStatusCodes.CANCELED ->
+                "Авторизация Google Диска закрыта (код 16): проверьте, что SHA-1 этого APK добавлен в Android OAuth-клиент Google Cloud и ваш email указан в Test Users."
+            CommonStatusCodes.NETWORK_ERROR ->
+                "Сетевая ошибка при подключении к Google (код 7). Проверьте интернет."
+            else ->
+                "Ошибка Google OAuth (код ${e.statusCode}): ${e.localizedMessage ?: "проверьте настройки OAuth"}"
+        }
+    }
+    return "Не удалось подключиться к Google Диску: ${e.localizedMessage ?: "проверьте Google Play Services"}"
 }

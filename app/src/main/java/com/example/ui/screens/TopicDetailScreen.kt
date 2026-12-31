@@ -5,6 +5,14 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,30 +36,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudSync
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.Lightbulb
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MenuBook
-import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.Send
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,6 +61,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -84,33 +87,40 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.CodeSnippetEntity
 import com.example.data.local.KnowledgeGapEntity
 import com.example.data.local.MaterialKind
+import com.example.data.local.NoteBlockCodec
 import com.example.data.local.TopicEntity
 import com.example.data.local.TopicLinkEntity
 import com.example.data.local.TopicMaterialEntity
 import com.example.data.local.TopicType
 import com.example.data.preferences.UserSettings
+import com.example.ui.components.CodeEditorWithLineNumbers
 import com.example.ui.components.CodeHighlightBlock
-import com.example.ui.components.DifficultyMeter
+import com.example.ui.components.ElevatedPrimaryButton
 import com.example.ui.components.GapSelfCheckCloseDialog
+import com.example.ui.components.HairlineDivider
+import com.example.ui.components.OutlinedIconRing
 import com.example.ui.components.TechCard
+import com.example.ui.components.TelegramSectionGroup
 import com.example.ui.components.TopicTypeBadge
+import com.example.ui.components.buttonDepthShadow
 import com.example.ui.components.rememberGoogleDriveSyncLauncher
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CodeTextStyle
 import com.example.ui.theme.CoralRedAccent
 import com.example.ui.theme.CyanAccent
+import com.example.ui.theme.DividerHairline
 import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.IndigoAccent
 import com.example.ui.theme.ObsidianBg
@@ -122,6 +132,7 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VioletAccent
+import com.example.ui.theme.WhiteAccent
 import com.example.ui.theme.difficultyColor
 import com.example.ui.theme.difficultyLabel
 import com.example.ui.theme.topicTypeColor
@@ -188,13 +199,19 @@ fun TopicDetailScreen(
             containerColor = ObsidianBg,
             topBar = {
                 TopAppBar(
-                    title = { Text("Загрузка темы...") },
+                    title = { Text("Загрузка темы...", style = MaterialTheme.typography.titleMedium) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                            OutlinedIconRing(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "Назад",
+                                tint = TextPrimary,
+                                ringSize = 32.dp,
+                                iconSize = 17.dp
+                            )
                         }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = SurfaceLow)
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = ObsidianBg)
                 )
             }
         ) { padding ->
@@ -222,55 +239,82 @@ fun TopicDetailScreen(
         activeSection = null
     }
 
-    val section = activeSection
+    AnimatedContent(
+        targetState = activeSection,
+        transitionSpec = {
+            if (targetState != null && initialState == null) {
+                (slideInHorizontally(
+                    animationSpec = tween(250, easing = FastOutSlowInEasing),
+                    initialOffsetX = { it / 4 }
+                ) + fadeIn(animationSpec = tween(210, easing = FastOutSlowInEasing)))
+                    .togetherWith(
+                        slideOutHorizontally(
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            targetOffsetX = { -it / 10 }
+                        ) + fadeOut(animationSpec = tween(170))
+                    )
+            } else if (targetState == null && initialState != null) {
+                (slideInHorizontally(
+                    animationSpec = tween(250, easing = FastOutSlowInEasing),
+                    initialOffsetX = { -it / 6 }
+                ) + fadeIn(animationSpec = tween(210, easing = FastOutSlowInEasing)))
+                    .togetherWith(
+                        slideOutHorizontally(
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            targetOffsetX = { it / 4 }
+                        ) + fadeOut(animationSpec = tween(170))
+                    )
+            } else {
+                fadeIn(tween(200)) togetherWith fadeOut(tween(160))
+            }
+        },
+        label = "topic_section_transition"
+    ) { section ->
     if (section != null) {
         when (section) {
-            TopicSection.WHAT_LEARNED -> FullScreenNoteSection(
+            TopicSection.WHAT_LEARNED -> FullScreenBentoNoteSection(
                 topicTitle = currentTopic.title,
                 sectionTitle = section.title,
-                accentColor = CyanAccent,
-                placeholder = "Запишите факты, определения, ключевые формулы и тезисы, которые вы выучили...",
-                initialText = currentTopic.whatLearned,
-                onBack = { draft ->
-                    if (draft != currentTopic.whatLearned) {
-                        viewModel.updateTopic(currentTopic.copy(whatLearned = draft))
+                starterSentence = currentTopic.type.starterLearned,
+                initialRawText = currentTopic.whatLearned,
+                onBack = { encoded ->
+                    if (encoded != currentTopic.whatLearned) {
+                        viewModel.updateTopic(currentTopic.copy(whatLearned = encoded))
                     }
                     activeSection = null
                 },
-                onSave = { draft ->
-                    viewModel.updateTopic(currentTopic.copy(whatLearned = draft))
+                onSave = { encoded ->
+                    viewModel.updateTopic(currentTopic.copy(whatLearned = encoded))
                 }
             )
-            TopicSection.WHAT_UNDERSTOOD -> FullScreenNoteSection(
+            TopicSection.WHAT_UNDERSTOOD -> FullScreenBentoNoteSection(
                 topicTitle = currentTopic.title,
                 sectionTitle = section.title,
-                accentColor = EmeraldAccent,
-                placeholder = "Объясните тему простыми словами, зафиксируйте интуицию, ментальную модель и аналогии...",
-                initialText = currentTopic.whatUnderstood,
-                onBack = { draft ->
-                    if (draft != currentTopic.whatUnderstood) {
-                        viewModel.updateTopic(currentTopic.copy(whatUnderstood = draft))
+                starterSentence = currentTopic.type.starterUnderstood,
+                initialRawText = currentTopic.whatUnderstood,
+                onBack = { encoded ->
+                    if (encoded != currentTopic.whatUnderstood) {
+                        viewModel.updateTopic(currentTopic.copy(whatUnderstood = encoded))
                     }
                     activeSection = null
                 },
-                onSave = { draft ->
-                    viewModel.updateTopic(currentTopic.copy(whatUnderstood = draft))
+                onSave = { encoded ->
+                    viewModel.updateTopic(currentTopic.copy(whatUnderstood = encoded))
                 }
             )
-            TopicSection.THOUGHTS -> FullScreenNoteSection(
+            TopicSection.THOUGHTS -> FullScreenBentoNoteSection(
                 topicTitle = currentTopic.title,
                 sectionTitle = section.title,
-                accentColor = VioletAccent,
-                placeholder = "Ваши идеи, гипотезы, неожиданные связи и мысли, где это можно применить...",
-                initialText = currentTopic.thoughts,
-                onBack = { draft ->
-                    if (draft != currentTopic.thoughts) {
-                        viewModel.updateTopic(currentTopic.copy(thoughts = draft))
+                starterSentence = currentTopic.type.starterThoughts,
+                initialRawText = currentTopic.thoughts,
+                onBack = { encoded ->
+                    if (encoded != currentTopic.thoughts) {
+                        viewModel.updateTopic(currentTopic.copy(thoughts = encoded))
                     }
                     activeSection = null
                 },
-                onSave = { draft ->
-                    viewModel.updateTopic(currentTopic.copy(thoughts = draft))
+                onSave = { encoded ->
+                    viewModel.updateTopic(currentTopic.copy(thoughts = encoded))
                 }
             )
             TopicSection.GAPS -> FullScreenSectionScaffold(
@@ -360,285 +404,228 @@ fun TopicDetailScreen(
         Scaffold(
             containerColor = ObsidianBg,
             topBar = {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(
-                                text = currentTopic.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${currentTopic.type.displayName} · Сложность ${currentTopic.difficulty}/5",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = topicTypeColor(currentTopic.type)
-                            )
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.testTag("topic_detail_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Назад",
-                                tint = TextPrimary
-                            )
-                        }
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = { showEditMetaDialog = true },
-                            modifier = Modifier.testTag("topic_edit_meta_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = "Изменить параметры темы",
-                                tint = TextSecondary
-                            )
-                        }
-                        IconButton(
-                            onClick = { viewModel.publishTopicSummaryToTelegram(topicId) },
-                            modifier = Modifier.testTag("topic_publish_telegram_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Send,
-                                contentDescription = "Опубликовать конспект в Telegram",
-                                tint = TelegramBlue
-                            )
-                        }
-                        IconButton(
-                            onClick = { showDeleteTopicConfirm = true },
-                            modifier = Modifier.testTag("topic_delete_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Delete,
-                                contentDescription = "Удалить тему",
-                                tint = CoralRedAccent
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = SurfaceLow)
-                )
+                Column {
+                    TopAppBar(
+                        title = {
+                            Column {
+                                Text(
+                                    text = currentTopic.title,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${currentTopic.type.displayName} · сложность ${currentTopic.difficulty}/5",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted
+                                )
+                            }
+                        },
+                        navigationIcon = {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.testTag("topic_detail_back_button")
+                            ) {
+                                OutlinedIconRing(
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                    contentDescription = "Назад",
+                                    tint = TextPrimary,
+                                    ringSize = 34.dp,
+                                    iconSize = 18.dp
+                                )
+                            }
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = { showEditMetaDialog = true },
+                                modifier = Modifier.testTag("topic_edit_meta_button")
+                            ) {
+                                OutlinedIconRing(
+                                    imageVector = Icons.Outlined.Tune,
+                                    contentDescription = "Изменить параметры темы",
+                                    tint = TextPrimary,
+                                    ringSize = 34.dp,
+                                    iconSize = 17.dp
+                                )
+                            }
+                            IconButton(
+                                onClick = { viewModel.publishTopicSummaryToTelegram(topicId) },
+                                modifier = Modifier.testTag("topic_publish_telegram_button")
+                            ) {
+                                OutlinedIconRing(
+                                    imageVector = Icons.Outlined.Send,
+                                    contentDescription = "Опубликовать конспект в Telegram",
+                                    tint = CyanAccent,
+                                    ringSize = 34.dp,
+                                    iconSize = 17.dp
+                                )
+                            }
+                            IconButton(
+                                onClick = { showDeleteTopicConfirm = true },
+                                modifier = Modifier.testTag("topic_delete_button")
+                            ) {
+                                OutlinedIconRing(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = "Удалить тему",
+                                    tint = CoralRedAccent,
+                                    ringColor = WhiteAccent.copy(alpha = 0.4f),
+                                    ringSize = 34.dp,
+                                    iconSize = 17.dp
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = ObsidianBg)
+                    )
+                    HorizontalDivider(thickness = 0.5.dp, color = DividerHairline)
+                }
             }
         ) { innerPadding ->
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                item(key = "meta_summary") {
-                    TechCard(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TopicTypeBadge(type = currentTopic.type)
-                            DifficultyMeter(difficulty = currentTopic.difficulty)
-                        }
-                    }
-                }
+                item(key = "notes_group") {
+                    TelegramSectionGroup(header = "Конспект") {
+                        val learnedCount = NoteBlockCodec.blockCount(currentTopic.whatLearned)
+                        val understoodCount = NoteBlockCodec.blockCount(currentTopic.whatUnderstood)
+                        val thoughtsCount = NoteBlockCodec.blockCount(currentTopic.thoughts)
 
-                item(key = "tab_what_learned") {
-                    SectionTabCard(
-                        title = TopicSection.WHAT_LEARNED.title,
-                        preview = currentTopic.whatLearned.ifBlank { "Нажмите, чтобы открыть на весь экран и записать изученное" },
-                        isPlaceholder = currentTopic.whatLearned.isBlank(),
-                        icon = Icons.Rounded.MenuBook,
-                        accent = CyanAccent,
-                        badgeText = if (currentTopic.whatLearned.isNotBlank()) "${currentTopic.whatLearned.length} симв." else null,
-                        onClick = { activeSection = TopicSection.WHAT_LEARNED },
-                        testTag = "section_tab_what_learned"
-                    )
-                }
-
-                item(key = "tab_what_understood") {
-                    SectionTabCard(
-                        title = TopicSection.WHAT_UNDERSTOOD.title,
-                        preview = currentTopic.whatUnderstood.ifBlank { "Нажмите, чтобы сформулировать понимание своими словами" },
-                        isPlaceholder = currentTopic.whatUnderstood.isBlank(),
-                        icon = Icons.Rounded.Psychology,
-                        accent = EmeraldAccent,
-                        badgeText = if (currentTopic.whatUnderstood.isNotBlank()) "${currentTopic.whatUnderstood.length} симв." else null,
-                        onClick = { activeSection = TopicSection.WHAT_UNDERSTOOD },
-                        testTag = "section_tab_what_understood"
-                    )
-                }
-
-                item(key = "tab_thoughts") {
-                    SectionTabCard(
-                        title = TopicSection.THOUGHTS.title,
-                        preview = currentTopic.thoughts.ifBlank { "Нажмите, чтобы записать мысли, гипотезы и идеи" },
-                        isPlaceholder = currentTopic.thoughts.isBlank(),
-                        icon = Icons.Rounded.Lightbulb,
-                        accent = VioletAccent,
-                        badgeText = if (currentTopic.thoughts.isNotBlank()) "${currentTopic.thoughts.length} симв." else null,
-                        onClick = { activeSection = TopicSection.THOUGHTS },
-                        testTag = "section_tab_thoughts"
-                    )
-                }
-
-                item(key = "tab_gaps") {
-                    val gapPreview = when {
-                        openGapsCount > 0 -> gaps.firstOrNull { !it.isResolved }?.question ?: "Открыто вопросов: $openGapsCount"
-                        resolvedGapsCount > 0 -> "Все вопросы разобраны ($resolvedGapsCount)"
-                        else -> "Нажмите, чтобы добавить непонятые вопросы для повторений"
-                    }
-                    SectionTabCard(
-                        title = TopicSection.GAPS.title,
-                        preview = gapPreview,
-                        isPlaceholder = openGapsCount == 0 && resolvedGapsCount == 0,
-                        icon = Icons.Rounded.ErrorOutline,
-                        accent = if (openGapsCount > 0) CoralRedAccent else AmberAccent,
-                        badgeText = if (openGapsCount > 0) "Открыто: $openGapsCount" else if (resolvedGapsCount > 0) "Закрыто: $resolvedGapsCount" else null,
-                        onClick = { activeSection = TopicSection.GAPS },
-                        testTag = "section_tab_gaps"
-                    )
-                }
-
-                item(key = "tab_sources") {
-                    val sourcePreview = if (materials.isEmpty()) {
-                        "Добавьте PDF-файлы или ссылки на источники с описанием"
-                    } else {
-                        materials.take(2).joinToString(" · ") { it.title }
-                    }
-                    SectionTabCard(
-                        title = TopicSection.SOURCES.title,
-                        preview = sourcePreview,
-                        isPlaceholder = materials.isEmpty(),
-                        icon = Icons.Rounded.PictureAsPdf,
-                        accent = CyanAccent,
-                        badgeText = if (materials.isNotEmpty()) "${materials.size}" else null,
-                        onClick = { activeSection = TopicSection.SOURCES },
-                        testTag = "section_tab_sources"
-                    )
-                }
-
-                // Code Vault ONLY for Программирование и Алгоритмы & Машинное обучение
-                if (currentTopic.type.isProgrammingType) {
-                    item(key = "tab_code_vault") {
-                        val codePreview = if (snippets.isEmpty()) {
-                            "Сохраняйте сниппеты кода, решения и алгоритмы"
-                        } else {
-                            snippets.take(2).joinToString(" · ") { "${it.title} (${it.language})" }
-                        }
-                        SectionTabCard(
-                            title = TopicSection.CODE_VAULT.title,
-                            preview = codePreview,
-                            isPlaceholder = snippets.isEmpty(),
-                            icon = Icons.Rounded.Code,
-                            accent = IndigoAccent,
-                            badgeText = if (snippets.isNotEmpty()) "${snippets.size}" else null,
-                            onClick = { activeSection = TopicSection.CODE_VAULT },
-                            testTag = "section_tab_code_vault"
+                        SectionTabRow(
+                            title = TopicSection.WHAT_LEARNED.title,
+                            badgeText = if (learnedCount > 0) "$learnedCount" else null,
+                            onClick = { activeSection = TopicSection.WHAT_LEARNED },
+                            testTag = "section_tab_what_learned"
+                        )
+                        HairlineDivider(startIndent = 16.dp)
+                        SectionTabRow(
+                            title = TopicSection.WHAT_UNDERSTOOD.title,
+                            badgeText = if (understoodCount > 0) "$understoodCount" else null,
+                            onClick = { activeSection = TopicSection.WHAT_UNDERSTOOD },
+                            testTag = "section_tab_what_understood"
+                        )
+                        HairlineDivider(startIndent = 16.dp)
+                        SectionTabRow(
+                            title = TopicSection.THOUGHTS.title,
+                            badgeText = if (thoughtsCount > 0) "$thoughtsCount" else null,
+                            onClick = { activeSection = TopicSection.THOUGHTS },
+                            testTag = "section_tab_thoughts"
+                        )
+                        HairlineDivider(startIndent = 16.dp)
+                        SectionTabRow(
+                            title = TopicSection.GAPS.title,
+                            badgeText = when {
+                                openGapsCount > 0 -> "$openGapsCount"
+                                resolvedGapsCount > 0 -> "Закрыто $resolvedGapsCount"
+                                else -> null
+                            },
+                            highlightBadge = openGapsCount > 0,
+                            onClick = { activeSection = TopicSection.GAPS },
+                            testTag = "section_tab_gaps"
                         )
                     }
                 }
 
-                item(key = "tab_ai_studio") {
-                    val aiPreview = if (aiArtifacts.isEmpty()) {
-                        "Проверка понимания LLM, редактируемые диаграммы и картинки знаний"
-                    } else {
-                        aiArtifacts.take(2).joinToString(" · ") { it.title }
+                item(key = "materials_group") {
+                    TelegramSectionGroup(header = "Материалы и практика") {
+                        SectionTabRow(
+                            title = TopicSection.SOURCES.title,
+                            badgeText = if (materials.isNotEmpty()) "${materials.size}" else null,
+                            onClick = { activeSection = TopicSection.SOURCES },
+                            testTag = "section_tab_sources"
+                        )
+                        if (currentTopic.type.isProgrammingType) {
+                            HairlineDivider(startIndent = 16.dp)
+                            SectionTabRow(
+                                title = TopicSection.CODE_VAULT.title,
+                                badgeText = if (snippets.isNotEmpty()) "${snippets.size}" else null,
+                                onClick = { activeSection = TopicSection.CODE_VAULT },
+                                testTag = "section_tab_code_vault"
+                            )
+                        }
+                        HairlineDivider(startIndent = 16.dp)
+                        SectionTabRow(
+                            title = TopicSection.AI_STUDIO.title,
+                            badgeText = if (aiArtifacts.isNotEmpty()) "${aiArtifacts.size}" else null,
+                            onClick = { activeSection = TopicSection.AI_STUDIO },
+                            testTag = "section_tab_ai_studio"
+                        )
                     }
-                    SectionTabCard(
-                        title = TopicSection.AI_STUDIO.title,
-                        preview = aiPreview,
-                        isPlaceholder = aiArtifacts.isEmpty(),
-                        icon = Icons.Rounded.AutoAwesome,
-                        accent = VioletAccent,
-                        badgeText = if (aiArtifacts.isNotEmpty()) "${aiArtifacts.size}" else null,
-                        onClick = { activeSection = TopicSection.AI_STUDIO },
-                        testTag = "section_tab_ai_studio"
-                    )
                 }
 
-                item(key = "graph_links_card") {
-                    TechCard(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Rounded.Hub, contentDescription = null, tint = IndigoAccent)
-                                Text("Связи в графе (${links.size})", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                            }
-                            TextButton(
-                                onClick = { showAddGraphLinkDialog = true },
-                                modifier = Modifier.testTag("add_topic_link_button")
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, tint = CyanAccent)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Связать", color = CyanAccent)
+                item(key = "graph_links_group") {
+                    TelegramSectionGroup(header = "Связи в графе") {
+                        links.forEach { link ->
+                            val otherId = if (link.sourceTopicId == currentTopic.id) link.targetTopicId else link.sourceTopicId
+                            val other = topicMap[otherId]
+                            if (other != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onOpenTopic(other.id) }
+                                        .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = other.title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = link.relationLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextMuted
+                                        )
+                                    }
+                                    IconButton(onClick = { viewModel.deleteTopicLink(link.id) }) {
+                                        OutlinedIconRing(
+                                            imageVector = Icons.Outlined.Delete,
+                                            contentDescription = "Удалить связь",
+                                            tint = TextSecondary,
+                                            ringColor = WhiteAccent.copy(alpha = 0.36f),
+                                            ringSize = 30.dp,
+                                            iconSize = 15.dp
+                                        )
+                                    }
+                                }
+                                HairlineDivider(startIndent = 16.dp)
                             }
                         }
 
-                        if (links.isEmpty()) {
-                            Text(
-                                text = "Свяжите эту тему с другими для отображения в графе знаний.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showAddGraphLinkDialog = true }
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .testTag("add_topic_link_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedIconRing(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = null,
+                                tint = CyanAccent,
+                                ringColor = WhiteAccent.copy(alpha = 0.5f),
+                                ringSize = 26.dp,
+                                iconSize = 15.dp
                             )
-                        } else {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                links.forEach { link ->
-                                    val otherId = if (link.sourceTopicId == currentTopic.id) link.targetTopicId else link.sourceTopicId
-                                    val other = topicMap[otherId]
-                                    if (other != null) {
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = ObsidianBg,
-                                            border = BorderStroke(1.dp, BorderSubtle),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable { onOpenTopic(other.id) }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = link.relationLabel,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = IndigoAccent
-                                                    )
-                                                    Text(
-                                                        text = other.title,
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        color = TextPrimary
-                                                    )
-                                                }
-                                                IconButton(onClick = { viewModel.deleteTopicLink(link.id) }) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Delete,
-                                                        contentDescription = "Удалить связь",
-                                                        tint = TextMuted,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            Text(
+                                text = "Связать с другой темой",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = CyanAccent
+                            )
                         }
                     }
                 }
             }
         }
+    }
     }
 
     if (showEditMetaDialog) {
@@ -672,7 +659,10 @@ fun TopicDetailScreen(
                         showDeleteTopicConfirm = false
                         viewModel.deleteTopic(topicId, onDeleted = onBack)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = CoralRedAccent)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = BorderSubtle,
+                        contentColor = TextPrimary
+                    )
                 ) {
                     Text("Удалить")
                 }
@@ -741,87 +731,63 @@ fun TopicDetailScreen(
 }
 
 @Composable
-private fun SectionTabCard(
+private fun SectionTabRow(
     title: String,
-    preview: String,
-    isPlaceholder: Boolean,
-    icon: ImageVector,
-    accent: Color,
     badgeText: String?,
+    highlightBadge: Boolean = false,
     onClick: () -> Unit,
     testTag: String
 ) {
-    TechCard(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 16.dp)
             .testTag(testTag),
-        borderColor = accent.copy(alpha = if (isPlaceholder) 0.25f else 0.55f),
-        onClick = onClick
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(accent.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (badgeText != null) {
+            Spacer(modifier = Modifier.width(10.dp))
+            if (highlightBadge) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CyanAccent.copy(alpha = 0.14f)
                 ) {
                     Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyanAccent,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
-                    if (badgeText != null) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = accent.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = badgeText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = accent,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
                 }
-                Spacer(modifier = Modifier.height(4.dp))
+            } else {
                 Text(
-                    text = preview,
+                    text = badgeText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isPlaceholder) TextMuted else TextSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    color = TextMuted
                 )
             }
-            Spacer(modifier = Modifier.width(6.dp))
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = "Открыть раздел $title",
-                tint = TextMuted
-            )
         }
+        Spacer(modifier = Modifier.width(8.dp))
+        OutlinedIconRing(
+            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            contentDescription = "Открыть $title",
+            tint = TextSecondary,
+            ringColor = WhiteAccent.copy(alpha = 0.36f),
+            ringSize = 26.dp,
+            iconSize = 15.dp
+        )
     }
 }
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -836,138 +802,50 @@ private fun FullScreenSectionScaffold(
     Scaffold(
         containerColor = ObsidianBg,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = sectionTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = accentColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = topicTitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("section_fullscreen_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Вернуться к теме",
-                            tint = TextPrimary
-                        )
-                    }
-                },
-                actions = { actions() },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = SurfaceLow)
-            )
+            Column {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                text = sectionTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = topicTitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("section_fullscreen_back_button")
+                        ) {
+                            OutlinedIconRing(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "Вернуться к теме",
+                                tint = TextPrimary,
+                                ringSize = 34.dp,
+                                iconSize = 18.dp
+                            )
+                        }
+                    },
+                    actions = { actions() },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = ObsidianBg)
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = DividerHairline)
+            }
         },
         content = content
     )
 }
 
-@Composable
-private fun FullScreenNoteSection(
-    topicTitle: String,
-    sectionTitle: String,
-    accentColor: Color,
-    placeholder: String,
-    initialText: String,
-    onBack: (String) -> Unit,
-    onSave: (String) -> Unit
-) {
-    var draft by remember(initialText) { mutableStateOf(initialText) }
-    val hasChanges = draft != initialText
-
-    BackHandler {
-        onBack(draft)
-    }
-
-    FullScreenSectionScaffold(
-        sectionTitle = sectionTitle,
-        topicTitle = topicTitle,
-        accentColor = accentColor,
-        onBack = { onBack(draft) },
-        actions = {
-            if (hasChanges) {
-                IconButton(
-                    onClick = { onSave(draft) },
-                    modifier = Modifier.testTag("section_note_save_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Save,
-                        contentDescription = "Сохранить заметку",
-                        tint = accentColor
-                    )
-                }
-            }
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                placeholder = { Text(placeholder, color = TextMuted) },
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = TextPrimary),
-                shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = accentColor,
-                    unfocusedBorderColor = BorderSubtle,
-                    focusedContainerColor = SurfaceCard,
-                    unfocusedContainerColor = SurfaceCard
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .testTag("section_fullscreen_editor")
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Символов: ${draft.length}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted
-                )
-                Button(
-                    onClick = {
-                        onSave(draft)
-                    },
-                    enabled = hasChanges,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accentColor,
-                        contentColor = ObsidianBg,
-                        disabledContainerColor = SurfaceElevated,
-                        disabledContentColor = TextMuted
-                    ),
-                    modifier = Modifier.testTag("section_note_save_cta")
-                ) {
-                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (hasChanges) "Сохранить" else "Сохранено")
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun EditTopicMetaDialog(
@@ -1135,22 +1013,25 @@ private fun TopicGapsTab(
                         .testTag("add_gap_question_input")
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                Button(
+                ElevatedPrimaryButton(
                     onClick = {
                         onAddGap(newQuestion)
                         newQuestion = ""
                     },
                     enabled = newQuestion.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AmberAccent,
-                        contentColor = ObsidianBg
-                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("add_gap_submit_button")
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
+                    OutlinedIconRing(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = null,
+                        tint = if (newQuestion.isNotBlank()) ObsidianBg else TextMuted,
+                        ringColor = if (newQuestion.isNotBlank()) ObsidianBg.copy(alpha = 0.35f) else WhiteAccent.copy(alpha = 0.3f),
+                        ringSize = 24.dp,
+                        iconSize = 14.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text("Зафиксировать пробел")
                 }
             }
@@ -1252,11 +1133,12 @@ private fun GapWorkCard(
                     color = TextMuted
                 )
                 IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Rounded.Delete,
+                    OutlinedIconRing(
+                        imageVector = Icons.Outlined.Delete,
                         contentDescription = "Удалить вопрос",
                         tint = TextMuted,
-                        modifier = Modifier.size(18.dp)
+                        ringSize = 30.dp,
+                        iconSize = 16.dp
                     )
                 }
             }
@@ -1312,32 +1194,37 @@ private fun GapWorkCard(
             ) {
                 OutlinedButton(
                     onClick = onMarkReviewed,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .weight(1f)
+                        .buttonDepthShadow(shape = RoundedCornerShape(12.dp), elevation = 6.dp)
                         .testTag("gap_review_button_${gap.id}"),
-                    border = BorderStroke(1.dp, BorderSubtle)
+                    border = BorderStroke(0.75.dp, WhiteAccent.copy(alpha = 0.35f))
                 ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Повторил")
+                    OutlinedIconRing(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = null,
+                        tint = TextPrimary,
+                        ringSize = 24.dp,
+                        iconSize = 14.dp
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Повторил", color = TextPrimary)
                 }
-                Button(
+                ElevatedPrimaryButton(
                     onClick = { onRequestClose(draftExplanation) },
                     enabled = canClose,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = EmeraldAccent,
-                        contentColor = ObsidianBg,
-                        disabledContainerColor = SurfaceElevated,
-                        disabledContentColor = TextMuted
-                    ),
                     modifier = Modifier
                         .weight(1.3f)
                         .testTag("gap_close_button_${gap.id}")
                 ) {
-                    Icon(
-                        imageVector = if (canClose) Icons.Rounded.CheckCircle else Icons.Rounded.Lock,
+                    OutlinedIconRing(
+                        imageVector = if (canClose) Icons.Outlined.CheckCircle else Icons.Outlined.Lock,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        tint = if (canClose) ObsidianBg else TextMuted,
+                        ringColor = if (canClose) ObsidianBg.copy(alpha = 0.35f) else WhiteAccent.copy(alpha = 0.3f),
+                        ringSize = 24.dp,
+                        iconSize = 14.dp
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Закрыть")
@@ -1371,16 +1258,28 @@ private fun GapWorkCard(
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Icons.Rounded.Send, contentDescription = null, tint = TelegramBlue, modifier = Modifier.size(14.dp))
+                            OutlinedIconRing(
+                                imageVector = Icons.Outlined.Send,
+                                contentDescription = null,
+                                tint = TelegramBlue,
+                                ringSize = 22.dp,
+                                iconSize = 12.dp
+                            )
                             Text("В Telegram", style = MaterialTheme.typography.labelSmall, color = TelegramBlue)
                         }
                     }
                 } else {
                     TextButton(onClick = onPublishTelegram) {
-                        Icon(Icons.Rounded.Send, contentDescription = null, tint = TelegramBlue, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.Send,
+                            contentDescription = null,
+                            tint = TelegramBlue,
+                            ringSize = 24.dp,
+                            iconSize = 13.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text("В Telegram", color = TelegramBlue)
                     }
                 }
@@ -1439,16 +1338,19 @@ private fun TopicCodeVaultTab(
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
-                    Button(
+                    ElevatedPrimaryButton(
                         onClick = onAddClick,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = CyanAccent,
-                            contentColor = ObsidianBg
-                        ),
                         modifier = Modifier.testTag("add_code_snippet_button")
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null)
-                        Spacer(modifier = Modifier.width(4.dp))
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = null,
+                            tint = ObsidianBg,
+                            ringColor = ObsidianBg.copy(alpha = 0.38f),
+                            ringSize = 22.dp,
+                            iconSize = 14.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text("Код")
                     }
                 }
@@ -1465,7 +1367,13 @@ private fun TopicCodeVaultTab(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Rounded.Code, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(32.dp))
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.Code,
+                            contentDescription = null,
+                            tint = CyanAccent,
+                            ringSize = 48.dp,
+                            iconSize = 24.dp
+                        )
                         Text("Хранилище кода пока пусто", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                         Text(
                             "Сохраняйте сюда эталонные решения, модели ML и сложные функции.",
@@ -1509,27 +1417,30 @@ private fun TopicCodeVaultTab(
                                     copiedId = snippet.id
                                 }
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ContentCopy,
+                                OutlinedIconRing(
+                                    imageVector = Icons.Outlined.ContentCopy,
                                     contentDescription = "Скопировать код",
                                     tint = if (copiedId == snippet.id) EmeraldAccent else TextSecondary,
-                                    modifier = Modifier.size(20.dp)
+                                    ringSize = 30.dp,
+                                    iconSize = 16.dp
                                 )
                             }
                             IconButton(onClick = { onEditClick(snippet) }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Edit,
+                                OutlinedIconRing(
+                                    imageVector = Icons.Outlined.Edit,
                                     contentDescription = "Редактировать код",
                                     tint = TextSecondary,
-                                    modifier = Modifier.size(20.dp)
+                                    ringSize = 30.dp,
+                                    iconSize = 16.dp
                                 )
                             }
                             IconButton(onClick = { onDeleteClick(snippet.id) }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Delete,
+                                OutlinedIconRing(
+                                    imageVector = Icons.Outlined.Delete,
                                     contentDescription = "Удалить сниппет",
                                     tint = CoralRedAccent,
-                                    modifier = Modifier.size(20.dp)
+                                    ringSize = 30.dp,
+                                    iconSize = 16.dp
                                 )
                             }
                         }
@@ -1576,28 +1487,40 @@ private fun TopicSourcesTab(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Button(
+                    ElevatedPrimaryButton(
                         onClick = onImportPdfClick,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("attach_pdf_button"),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = CoralRedAccent,
-                            contentColor = TextPrimary
-                        )
+                            .testTag("attach_pdf_button")
                     ) {
-                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.PictureAsPdf,
+                            contentDescription = null,
+                            tint = ObsidianBg,
+                            ringColor = ObsidianBg.copy(alpha = 0.38f),
+                            ringSize = 24.dp,
+                            iconSize = 14.dp
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Добавить PDF")
+                        Text("PDF")
                     }
                     OutlinedButton(
                         onClick = onAddLinkClick,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .buttonDepthShadow(shape = RoundedCornerShape(12.dp), elevation = 6.dp)
                             .testTag("add_link_material_button"),
-                        border = BorderStroke(1.dp, CyanAccent)
+                        border = BorderStroke(0.75.dp, CyanAccent.copy(alpha = 0.7f))
                     ) {
-                        Icon(Icons.Rounded.Link, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(18.dp))
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.Link,
+                            contentDescription = null,
+                            tint = CyanAccent,
+                            ringColor = WhiteAccent.copy(alpha = 0.5f),
+                            ringSize = 24.dp,
+                            iconSize = 14.dp
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Ссылка", color = CyanAccent)
                     }
@@ -1606,23 +1529,32 @@ private fun TopicSourcesTab(
                 OutlinedButton(
                     onClick = onSyncGoogleDriveClick,
                     enabled = !isDriveSyncing,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .buttonDepthShadow(shape = RoundedCornerShape(12.dp), elevation = 6.dp)
                         .testTag("sources_sync_drive_button"),
-                    border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.75f))
+                    border = BorderStroke(0.75.dp, WhiteAccent.copy(alpha = 0.35f))
                 ) {
                     if (isDriveSyncing) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
-                            color = EmeraldAccent
+                            color = CyanAccent
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Синхронизация с Google Диском...", color = EmeraldAccent)
+                        Text("Синхронизация с Google Диском...", color = TextPrimary)
                     } else {
-                        Icon(Icons.Rounded.CloudSync, contentDescription = null, tint = EmeraldAccent, modifier = Modifier.size(18.dp))
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.CloudSync,
+                            contentDescription = null,
+                            tint = CyanAccent,
+                            ringColor = WhiteAccent.copy(alpha = 0.5f),
+                            ringSize = 24.dp,
+                            iconSize = 14.dp
+                        )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Синхронизировать источники с Google Диском", color = EmeraldAccent)
+                        Text("Синхронизировать с Google Диском", color = TextPrimary)
                     }
                 }
             }
@@ -1661,29 +1593,18 @@ private fun TopicSourcesTab(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (mat.kind == MaterialKind.PDF) {
-                                        CoralRedAccent.copy(alpha = 0.16f)
-                                    } else {
-                                        CyanAccent.copy(alpha = 0.16f)
-                                    }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (mat.kind == MaterialKind.PDF) {
-                                    Icons.Rounded.PictureAsPdf
-                                } else {
-                                    Icons.AutoMirrored.Rounded.OpenInNew
-                                },
-                                contentDescription = null,
-                                tint = if (mat.kind == MaterialKind.PDF) CoralRedAccent else CyanAccent
-                            )
-                        }
+                        OutlinedIconRing(
+                            imageVector = if (mat.kind == MaterialKind.PDF) {
+                                Icons.Outlined.PictureAsPdf
+                            } else {
+                                Icons.AutoMirrored.Outlined.OpenInNew
+                            },
+                            contentDescription = null,
+                            tint = if (mat.kind == MaterialKind.PDF) CoralRedAccent else CyanAccent,
+                            ringSize = 40.dp,
+                            iconSize = 20.dp,
+                            containerColor = ObsidianBg.copy(alpha = 0.55f)
+                        )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -1708,13 +1629,14 @@ private fun TopicSourcesTab(
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CloudDone,
+                                    OutlinedIconRing(
+                                        imageVector = Icons.Outlined.CloudDone,
                                         contentDescription = "Синхронизировано с Google Диском",
                                         tint = EmeraldAccent,
-                                        modifier = Modifier.size(13.dp)
+                                        ringSize = 20.dp,
+                                        iconSize = 11.dp
                                     )
                                     Text(
                                         text = "На Google Диске",
@@ -1735,11 +1657,12 @@ private fun TopicSourcesTab(
                             }
                         }
                         IconButton(onClick = { onDeleteMaterial(mat.id) }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Delete,
+                            OutlinedIconRing(
+                                imageVector = Icons.Outlined.Delete,
                                 contentDescription = "Удалить источник",
                                 tint = TextMuted,
-                                modifier = Modifier.size(18.dp)
+                                ringSize = 30.dp,
+                                iconSize = 16.dp
                             )
                         }
                     }
@@ -1763,18 +1686,23 @@ private fun CodeSnippetEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
         containerColor = SurfaceElevated,
         shape = RoundedCornerShape(20.dp),
         title = {
             Text(
                 text = if (initial == null) "Новый фрагмент кода" else "Редактировать сниппет",
+                style = MaterialTheme.typography.titleLarge,
                 color = TextPrimary
             )
         },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedTextField(
                     value = title,
@@ -1782,6 +1710,7 @@ private fun CodeSnippetEditorDialog(
                     label = { Text("Название сниппета *") },
                     placeholder = { Text("Например: Бинарный поиск по ответу") },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1791,20 +1720,19 @@ private fun CodeSnippetEditorDialog(
                             onClick = { language = lang },
                             label = { Text(lang) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = IndigoAccent.copy(alpha = 0.22f),
-                                selectedLabelColor = IndigoAccent
+                                selectedContainerColor = CyanAccent.copy(alpha = 0.22f),
+                                selectedLabelColor = CyanAccent
                             )
                         )
                     }
                 }
-                OutlinedTextField(
+                CodeEditorWithLineNumbers(
                     value = code,
                     onValueChange = { code = it },
-                    label = { Text("Код *") },
-                    textStyle = CodeTextStyle.copy(color = TextPrimary),
-                    minLines = 6,
-                    maxLines = 12,
-                    modifier = Modifier.fillMaxWidth()
+                    language = language,
+                    placeholder = "// Введите код — строки нумеруются автоматически",
+                    minHeight = 200.dp,
+                    maxHeight = 320.dp
                 )
                 OutlinedTextField(
                     value = notes,
@@ -1812,18 +1740,18 @@ private fun CodeSnippetEditorDialog(
                     label = { Text("Комментарий / сложность O(...)") },
                     minLines = 2,
                     maxLines = 3,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
+            TextButton(onClick = onDismiss) { Text("Отмена", color = TextSecondary) }
         },
         confirmButton = {
-            Button(
+            ElevatedPrimaryButton(
                 onClick = { onSave(title, language, code, notes) },
-                enabled = title.isNotBlank() && code.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = ObsidianBg)
+                enabled = title.isNotBlank() && code.isNotBlank()
             ) {
                 Text("Сохранить")
             }
@@ -1921,7 +1849,7 @@ private fun ImportPdfMetadataDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(title, description) },
-                colors = ButtonDefaults.buttonColors(containerColor = CoralRedAccent, contentColor = TextPrimary)
+                colors = ButtonDefaults.buttonColors(containerColor = TextPrimary, contentColor = ObsidianBg)
             ) {
                 Text("Сохранить PDF")
             }

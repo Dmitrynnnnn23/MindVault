@@ -3,46 +3,52 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 import com.example.data.local.TopicType
 
-val ObsidianBg = Color(0xFF0B0F17)
-val SurfaceLow = Color(0xFF101622)
-val SurfaceCard = Color(0xFF141C2B)
-val SurfaceElevated = Color(0xFF1C2638)
-val SurfaceHighest = Color(0xFF243147)
-val BorderSubtle = Color(0xFF26334A)
-val BorderActive = Color(0xFF3B5070)
+// Refined deep navy tonal surfaces (Telegram dark blue + AI Studio calm layering)
+val ObsidianBg = Color(0xFF0A1120)
+val SurfaceLow = Color(0xFF0D1628)
+val SurfaceCard = Color(0xFF111C31)
+val SurfaceElevated = Color(0xFF16233C)
+val SurfaceHighest = Color(0xFF1D2D4C)
+val DividerHairline = Color(0xFF1B2A45)
+val BorderSubtle = Color(0xFF1E2E4A)
+val BorderActive = Color(0xFF3A5684)
 
-val CyanAccent = Color(0xFF38BDF8)
-val CyanContainer = Color(0xFF0C2A3D)
-val IndigoAccent = Color(0xFF818CF8)
-val IndigoContainer = Color(0xFF1E224A)
-val EmeraldAccent = Color(0xFF10B981)
-val EmeraldContainer = Color(0xFF0D2E25)
-val AmberAccent = Color(0xFFF59E0B)
-val AmberContainer = Color(0xFF33240C)
-val CoralRedAccent = Color(0xFFF43F5E)
-val CoralRedContainer = Color(0xFF38131E)
-val TelegramBlue = Color(0xFF2AABEE)
-val VioletAccent = Color(0xFFC084FC)
-val TealAccent = Color(0xFF2DD4BF)
+// Primary white & single calm sky-blue accent (~80% white, ~20% sky blue)
+val WhiteAccent = Color(0xFFF8FAFC)
+val CyanAccent = Color(0xFF7DD3FC)
+val CyanContainer = Color(0xFF122740)
 
-val TextPrimary = Color(0xFFF1F5F9)
-val TextSecondary = Color(0xFF94A3B8)
-val TextMuted = Color(0xFF64748B)
+// Unified monochrome white / light-blue / neutral-gray tokens
+val IndigoAccent = Color(0xFFBAE6FD)
+val IndigoContainer = Color(0xFF13253D)
+val EmeraldAccent = Color(0xFFF1F5F9)
+val EmeraldContainer = Color(0xFF15233A)
+val AmberAccent = Color(0xFFCBD5E1)
+val AmberContainer = Color(0xFF142238)
+val CoralRedAccent = Color(0xFF8C9BB3) // Neutral muted gray for delete & warnings
+val CoralRedContainer = Color(0xFF192539)
+val TelegramBlue = Color(0xFF7DD3FC)
+val VioletAccent = Color(0xFFE2E8F0)
+val TealAccent = Color(0xFF93C5FD)
+
+val TextPrimary = Color(0xFFF8FAFC)
+val TextSecondary = Color(0xFF9FB0C9)
+val TextMuted = Color(0xFF667A9A)
 
 fun topicTypeColor(type: TopicType): Color = when (type) {
-    TopicType.ECONOMICS -> EmeraldAccent
-    TopicType.PSYCHOLOGY -> VioletAccent
-    TopicType.MATH -> AmberAccent
+    TopicType.ECONOMICS -> TextPrimary
+    TopicType.PSYCHOLOGY -> TextPrimary
+    TopicType.MATH -> TextPrimary
     TopicType.PROGRAMMING_ALGORITHMS -> CyanAccent
-    TopicType.MACHINE_LEARNING -> IndigoAccent
+    TopicType.MACHINE_LEARNING -> CyanAccent
 }
 
 fun difficultyColor(difficulty: Int): Color = when (difficulty.coerceIn(1, 5)) {
-    1 -> EmeraldAccent
-    2 -> TealAccent
-    3 -> CyanAccent
-    4 -> AmberAccent
-    else -> CoralRedAccent
+    1 -> TextMuted
+    2 -> TextSecondary
+    3 -> TextPrimary
+    4 -> IndigoAccent
+    else -> CyanAccent
 }
 
 fun difficultyLabel(difficulty: Int): String = when (difficulty.coerceIn(1, 5)) {

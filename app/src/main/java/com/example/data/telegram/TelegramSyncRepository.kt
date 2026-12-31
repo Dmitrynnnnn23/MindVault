@@ -3,6 +3,7 @@ package com.example.data.telegram
 import com.example.data.local.CodeSnippetEntity
 import com.example.data.local.KnowledgeGapEntity
 import com.example.data.local.NodeMindDao
+import com.example.data.local.NoteBlockCodec
 import com.example.data.local.SyncStatus
 import com.example.data.local.TelegramSyncLogEntity
 import com.example.data.local.TopicEntity
@@ -110,14 +111,17 @@ class TelegramSyncRepository(
         sb.append("Тип: ").append(escapeHtml(topic.type.displayName))
             .append(" · Сложность: ").append(topic.difficulty).append("/5\n")
 
-        if (topic.whatLearned.isNotBlank()) {
-            sb.append("\n<b>Что выучил:</b>\n").append(escapeHtml(topic.whatLearned.trim()))
+        val learnedPlain = NoteBlockCodec.toPlainText(topic.whatLearned)
+        val understoodPlain = NoteBlockCodec.toPlainText(topic.whatUnderstood)
+        val thoughtsPlain = NoteBlockCodec.toPlainText(topic.thoughts)
+        if (learnedPlain.isNotBlank()) {
+            sb.append("\n<b>Что выучил:</b>\n").append(escapeHtml(learnedPlain))
         }
-        if (topic.whatUnderstood.isNotBlank()) {
-            sb.append("\n\n<b>Ключевое понимание:</b>\n").append(escapeHtml(topic.whatUnderstood.trim()))
+        if (understoodPlain.isNotBlank()) {
+            sb.append("\n\n<b>Ключевое понимание:</b>\n").append(escapeHtml(understoodPlain))
         }
-        if (topic.thoughts.isNotBlank()) {
-            sb.append("\n\n<b>Мои мысли:</b>\n").append(escapeHtml(topic.thoughts.trim()))
+        if (thoughtsPlain.isNotBlank()) {
+            sb.append("\n\n<b>Мои мысли:</b>\n").append(escapeHtml(thoughtsPlain))
         }
         if (settings.includeCodeSnippetInPost && snippets.isNotEmpty()) {
             val first = snippets.first()

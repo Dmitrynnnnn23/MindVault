@@ -1,5 +1,14 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -20,26 +29,22 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BarChart
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.LocalFireDepartment
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,17 +63,22 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.GapWithTopic
 import com.example.data.preferences.UserSettings
 import com.example.ui.components.DifficultyMeter
+import com.example.ui.components.ElevatedPrimaryButton
 import com.example.ui.components.GapSelfCheckCloseDialog
+import com.example.ui.components.OutlinedIconRing
 import com.example.ui.components.TechCard
 import com.example.ui.components.TopicTypeBadge
+import com.example.ui.components.buttonDepthShadow
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CoralRedAccent
 import com.example.ui.theme.CyanAccent
+import com.example.ui.theme.DividerHairline
 import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.IndigoAccent
 import com.example.ui.theme.ObsidianBg
@@ -78,6 +88,7 @@ import com.example.ui.theme.TelegramBlue
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.WhiteAccent
 import com.example.ui.theme.difficultyColor
 import com.example.ui.theme.difficultyLabel
 import com.example.ui.theme.topicTypeColor
@@ -112,73 +123,99 @@ fun GapsAndStatsScreen(
     }
     val displayedGaps = if (showResolved) resolvedGaps else openGaps
 
-    LazyColumn(
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianBg),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .background(ObsidianBg)
     ) {
-        item(key = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = if (mode == 0) "Пробелы и повторение" else "Статистика повторений",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = TextPrimary
-                )
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    SegmentedButton(
-                        selected = mode == 0,
-                        onClick = { mode = 0 },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                        colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = CyanAccent.copy(alpha = 0.22f),
-                            activeContentColor = CyanAccent,
-                            inactiveContainerColor = SurfaceCard,
-                            inactiveContentColor = TextSecondary
-                        ),
-                        modifier = Modifier.testTag("mode_gaps_tab")
-                    ) {
-                        Text("Пробелы (${openGaps.size})")
-                    }
-                    SegmentedButton(
-                        selected = mode == 1,
-                        onClick = { mode = 1 },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                        colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = CyanAccent.copy(alpha = 0.22f),
-                            activeContentColor = CyanAccent,
-                            inactiveContainerColor = SurfaceCard,
-                            inactiveContentColor = TextSecondary
-                        ),
-                        modifier = Modifier.testTag("mode_stats_tab")
-                    ) {
-                        Text("Статистика")
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = if (mode == 0) "Пробелы" else "Статистика",
+                style = MaterialTheme.typography.headlineMedium,
+                color = TextPrimary
+            )
+            Column {
+                Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    listOf("Пробелы (${openGaps.size})" to 0, "Статистика" to 1).forEach { (label, idx) ->
+                        val selected = mode == idx
+                        val tabColor by animateColorAsState(
+                            targetValue = if (selected) TextPrimary else TextMuted,
+                            animationSpec = tween(180, easing = FastOutSlowInEasing),
+                            label = "gaps_tab_color"
+                        )
+                        val indicatorW by animateDpAsState(
+                            targetValue = if (selected) 28.dp else 0.dp,
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            label = "gaps_tab_indicator"
+                        )
+                        Column(
+                            modifier = Modifier
+                                .clickable { mode = idx }
+                                .testTag(if (idx == 0) "mode_gaps_tab" else "mode_stats_tab"),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
+                                ),
+                                color = tabColor,
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .height(2.dp)
+                                    .width(indicatorW)
+                                    .clip(RoundedCornerShape(1.dp))
+                                    .background(WhiteAccent)
+                            )
+                        }
                     }
                 }
+                HorizontalDivider(thickness = 0.5.dp, color = DividerHairline)
             }
         }
 
-        if (mode == 0) {
+        AnimatedContent(
+            targetState = mode,
+            transitionSpec = {
+                (fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                    slideInVertically(tween(210, easing = FastOutSlowInEasing)) { it / 20 })
+                    .togetherWith(fadeOut(tween(150)))
+            },
+            label = "gaps_stats_mode_transition",
+            modifier = Modifier.weight(1f)
+        ) { currentMode ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (currentMode == 0) {
             item(key = "gap_filter_row") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !showResolved,
-                        onClick = { showResolved = false },
-                        label = { Text("Активные (${openGaps.size})") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = CoralRedAccent.copy(alpha = 0.2f),
-                            selectedLabelColor = CoralRedAccent
-                        )
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text(
+                        text = "Активные · ${openGaps.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (!showResolved) CyanAccent else TextMuted,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showResolved = false }
+                            .padding(vertical = 6.dp, horizontal = 2.dp)
                     )
-                    FilterChip(
-                        selected = showResolved,
-                        onClick = { showResolved = true },
-                        label = { Text("Разобранные (${resolvedGaps.size})") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = EmeraldAccent.copy(alpha = 0.2f),
-                            selectedLabelColor = EmeraldAccent
-                        )
+                    Text(
+                        text = "Разобранные · ${resolvedGaps.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (showResolved) TextPrimary else TextMuted,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showResolved = true }
+                            .padding(vertical = 6.dp, horizontal = 2.dp)
                     )
                 }
             }
@@ -193,11 +230,12 @@ fun GapsAndStatsScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = if (showResolved) Icons.Rounded.BarChart else Icons.Rounded.CheckCircle,
+                            OutlinedIconRing(
+                                imageVector = if (showResolved) Icons.Outlined.BarChart else Icons.Outlined.CheckCircle,
                                 contentDescription = null,
-                                tint = EmeraldAccent,
-                                modifier = Modifier.size(34.dp)
+                                tint = CyanAccent,
+                                ringSize = 44.dp,
+                                iconSize = 22.dp
                             )
                             Text(
                                 text = if (showResolved) "Пока нет закрытых вопросов" else "Открытых пробелов нет",
@@ -246,7 +284,7 @@ fun GapsAndStatsScreen(
                             value = "${stats.currentStreakDays}",
                             subtitle = "подряд с повторениями",
                             accent = AmberAccent,
-                            icon = Icons.Rounded.LocalFireDepartment,
+                            icon = Icons.Outlined.LocalFireDepartment,
                             modifier = Modifier.weight(1f)
                         )
                         StatKpiCard(
@@ -254,7 +292,7 @@ fun GapsAndStatsScreen(
                             value = "${stats.totalReviews}",
                             subtitle = "всего сессий",
                             accent = CyanAccent,
-                            icon = Icons.Rounded.Refresh,
+                            icon = Icons.Outlined.Refresh,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -272,7 +310,7 @@ fun GapsAndStatsScreen(
                             value = "${stats.resolvedGaps} ($masteryPercent%)",
                             subtitle = "из ${stats.openGaps + stats.resolvedGaps} пробелов",
                             accent = EmeraldAccent,
-                            icon = Icons.Rounded.CheckCircle,
+                            icon = Icons.Outlined.CheckCircle,
                             modifier = Modifier.weight(1f)
                         )
                         StatKpiCard(
@@ -284,7 +322,7 @@ fun GapsAndStatsScreen(
                                 "настойчивые пуши"
                             },
                             accent = IndigoAccent,
-                            icon = Icons.Rounded.NotificationsActive,
+                            icon = Icons.Outlined.NotificationsActive,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -393,7 +431,13 @@ fun GapsAndStatsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = CoralRedAccent)
+                            OutlinedIconRing(
+                                imageVector = Icons.Outlined.ErrorOutline,
+                                contentDescription = null,
+                                tint = CoralRedAccent,
+                                ringSize = 28.dp,
+                                iconSize = 16.dp
+                            )
                             Text(
                                 text = "Самые упрямые пробелы",
                                 style = MaterialTheme.typography.titleMedium,
@@ -435,6 +479,8 @@ fun GapsAndStatsScreen(
                         }
                     }
                 }
+            }
+        }
             }
         }
     }
@@ -516,17 +562,25 @@ private fun GlobalGapCard(
                 ) {
                     OutlinedButton(
                         onClick = onMarkReviewed,
-                        modifier = Modifier.weight(1f),
-                        border = BorderStroke(1.dp, BorderSubtle)
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .buttonDepthShadow(shape = RoundedCornerShape(12.dp), elevation = 6.dp),
+                        border = BorderStroke(0.75.dp, WhiteAccent.copy(alpha = 0.35f))
                     ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Повторил")
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = null,
+                            tint = TextPrimary,
+                            ringSize = 24.dp,
+                            iconSize = 14.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Повторил", color = TextPrimary)
                     }
-                    Button(
+                    ElevatedPrimaryButton(
                         onClick = onToggleExpand,
-                        modifier = Modifier.weight(1.2f),
-                        colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = ObsidianBg)
+                        modifier = Modifier.weight(1.2f)
                     ) {
                         Text("Объяснить")
                     }
@@ -571,20 +625,17 @@ private fun GlobalGapCard(
                         Text("К теме", color = CyanAccent)
                     }
                     Spacer(modifier = Modifier.weight(1f))
-                    Button(
+                    ElevatedPrimaryButton(
                         onClick = { onRequestClose(draft) },
-                        enabled = canClose,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = EmeraldAccent,
-                            contentColor = ObsidianBg,
-                            disabledContainerColor = SurfaceElevated,
-                            disabledContentColor = TextMuted
-                        )
+                        enabled = canClose
                     ) {
-                        Icon(
-                            imageVector = if (canClose) Icons.Rounded.CheckCircle else Icons.Rounded.Lock,
+                        OutlinedIconRing(
+                            imageVector = if (canClose) Icons.Outlined.CheckCircle else Icons.Outlined.Lock,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            tint = if (canClose) ObsidianBg else TextMuted,
+                            ringColor = if (canClose) ObsidianBg.copy(alpha = 0.35f) else WhiteAccent.copy(alpha = 0.3f),
+                            ringSize = 24.dp,
+                            iconSize = 14.dp
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Закрыть")
@@ -609,8 +660,14 @@ private fun GlobalGapCard(
                 }
                 if (!gap.publishedToTelegram) {
                     TextButton(onClick = onPublishTelegram) {
-                        Icon(Icons.Rounded.Send, contentDescription = null, tint = TelegramBlue, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.Send,
+                            contentDescription = null,
+                            tint = TelegramBlue,
+                            ringSize = 24.dp,
+                            iconSize = 13.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text("Опубликовать в TG", color = TelegramBlue)
                     }
                 } else {
@@ -640,7 +697,13 @@ private fun StatKpiCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(title, style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            OutlinedIconRing(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                ringSize = 30.dp,
+                iconSize = 16.dp
+            )
         }
         Spacer(modifier = Modifier.height(8.dp))
         Text(value, style = MaterialTheme.typography.headlineSmall, color = accent)

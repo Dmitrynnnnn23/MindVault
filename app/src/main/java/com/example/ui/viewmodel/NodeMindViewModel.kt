@@ -5,8 +5,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.drive.DriveSyncOutcome
+import com.example.data.llm.DiagnosticQuestionItem
 import com.example.data.llm.DiagramSpec
 import com.example.data.llm.LlmKeyValidationResult
+import com.example.data.llm.LlmLearningSuggestions
+import com.example.data.llm.SuggestedTopicItem
 import com.example.data.local.CodeSnippetEntity
 import com.example.data.local.GapWithTopic
 import com.example.data.local.KnowledgeGapEntity
@@ -117,6 +120,17 @@ class NodeMindViewModel(
     private val _lastDriveOutcome = MutableStateFlow<DriveSyncOutcome?>(null)
     val lastDriveOutcome: StateFlow<DriveSyncOutcome?> = _lastDriveOutcome.asStateFlow()
 
+    private val _isAutoGraphBusy = MutableStateFlow(false)
+    val isAutoGraphBusy: StateFlow<Boolean> = _isAutoGraphBusy.asStateFlow()
+
+    private val _learningSuggestions = MutableStateFlow(LlmLearningSuggestions())
+    val learningSuggestions: StateFlow<LlmLearningSuggestions> = _learningSuggestions.asStateFlow()
+
+    private val _isSuggestionsBusy = MutableStateFlow(false)
+    val isSuggestionsBusy: StateFlow<Boolean> = _isSuggestionsBusy.asStateFlow()
+
+    private var lastAutoGraphSignature: String = ""
+
     fun observeTopic(topicId: Long): Flow<TopicEntity?> = repo.observeTopic(topicId)
     fun observeGapsForTopic(topicId: Long): Flow<List<KnowledgeGapEntity>> = repo.observeGapsForTopic(topicId)
     fun observeSnippetsForTopic(topicId: Long): Flow<List<CodeSnippetEntity>> = repo.observeSnippetsForTopic(topicId)
@@ -145,6 +159,9 @@ class NodeMindViewModel(
             )
             emitMessage("Тема «${title.trim()}» создана")
             onCreated(id)
+            if (settings.value.isLlmConfigured) {
+                autoBuildGraphIfLlmConnected(force = false, silent = true)
+            }
         }
     }
 
@@ -554,6 +571,133 @@ class NodeMindViewModel(
         viewModelScope.launch {
             llmRepo.deleteArtifact(artifact)
             emitMessage("Удалено")
+        }
+    }
+
+    // Stoic Ambient & YouTube Music controls
+    fun setStoicMusicEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.setStoicMusicEnabled(enabled)
+        }
+    }
+
+    fun setActiveMusicTrack(trackId: String) {
+        viewModelScope.launch {
+            settingsRepo.setActiveMusicTrackId(trackId)
+        }
+    }
+
+    fun addYoutubeMusicTrack(title: String, url: String, videoId: String) {
+        viewModelScope.launch {
+            settingsRepo.addYoutubeTrack(title = title, url = url, videoId = videoId)
+            emitMessage("Трек «$title» добавлен и включён")
+        }
+    }
+
+    fun removeYoutubeMusicTrack(trackId: String) {
+        viewModelScope.launch {
+            settingsRepo.removeYoutubeTrack(trackId)
+            emitMessage("Трек удалён")
+        }
+    }
+
+    // Automatic LLM Knowledge Graph Builder (only active when LLM is connected)
+    fun autoBuildGraphIfLlmConnected(force: Boolean = false, silent: Boolean = false) {
+        val currentSettings = settings.value
+        if (!currentSettings.isLlmConfigured || _isAutoGraphBusy.value) return
+        val currentTopics = allTopics.value
+        if (currentTopics.size < 2) return
+        val signature = currentTopics.joinToString("|") { "${it.id}:${it.title}" }
+        if (!force && signature == lastAutoGraphSignature) return
+
+        viewModelScope.launch {
+            _isAutoGraphBusy.value = true
+            val outcome = llmRepo.autoBuildKnowledgeGraph(
+                topics = allTopics.value,
+                existingLinks = allLinks.value
+            )
+            if (outcome.succeeded) {
+                lastAutoGraphSignature = signature
+            }
+            _isAutoGraphBusy.value = false
+            if (!silent || outcome.addedLinksCount > 0) {
+                emitMessage(outcome.message)
+            }
+        }
+    }
+
+    // LLM Suggestions: recommended topics & self-check diagnostic questions (only if LLM is connected)
+    fun refreshLlmSuggestions(silent: Boolean = false) {
+        if (!settings.value.isLlmConfigured || _isSuggestionsBusy.value) return
+        viewModelScope.launch {
+            _isSuggestionsBusy.value = true
+            val openGaps = allGapsWithTopic.value.filter { !it.gap.isResolved }
+            val outcome = llmRepo.generateLearningSuggestions(
+                topics = allTopics.value,
+                openGaps = openGaps
+            )
+            _isSuggestionsBusy.value = false
+            if (outcome.succeeded && outcome.suggestions != null) {
+                _learningSuggestions.value = outcome.suggestions
+            }
+            if (!silent || !outcome.succeeded) {
+                emitMessage(outcome.message)
+            }
+        }
+    }
+
+    fun acceptSuggestedTopic(item: SuggestedTopicItem, onCreated: (Long) -> Unit = {}) {
+        viewModelScope.launch {
+            val id = repo.createTopic(
+                title = item.title,
+                type = item.type,
+                difficulty = item.difficulty,
+                whatLearned = "",
+                whatUnderstood = "",
+                thoughts = ""
+            )
+            _learningSuggestions.value = _learningSuggestions.value.copy(
+                topics = _learningSuggestions.value.topics.filterNot { it.id == item.id }
+            )
+            emitMessage("Тема «${item.title}» добавлена")
+            onCreated(id)
+            if (settings.value.isLlmConfigured) {
+                autoBuildGraphIfLlmConnected(force = false, silent = true)
+            }
+        }
+    }
+
+    fun dismissSuggestedTopic(itemId: String) {
+        _learningSuggestions.value = _learningSuggestions.value.copy(
+            topics = _learningSuggestions.value.topics.filterNot { it.id == itemId }
+        )
+    }
+
+    fun markDiagnosticQuestionUnderstood(questionId: String) {
+        _learningSuggestions.value = _learningSuggestions.value.copy(
+            questions = _learningSuggestions.value.questions.filterNot { it.id == questionId }
+        )
+        emitMessage("Отмечено как понятое")
+    }
+
+    fun markDiagnosticQuestionNotUnderstood(item: DiagnosticQuestionItem) {
+        viewModelScope.launch {
+            val targetTopicId = item.topicId
+                ?: allTopics.value.firstOrNull { it.title.equals(item.topicTitle, ignoreCase = true) }?.id
+                ?: allTopics.value.firstOrNull()?.id
+                ?: repo.createTopic(
+                    title = item.topicTitle.ifBlank { "Диагностика знаний" },
+                    type = TopicType.PROGRAMMING_ALGORITHMS,
+                    difficulty = 3,
+                    whatLearned = "",
+                    whatUnderstood = "",
+                    thoughts = ""
+                )
+            repo.addGap(targetTopicId, item.question)
+            _learningSuggestions.value = _learningSuggestions.value.copy(
+                questions = _learningSuggestions.value.questions.filterNot { it.id == item.id }
+            )
+            emitMessage("Вопрос добавлен в «Пробелы» для повторений")
         }
     }
 

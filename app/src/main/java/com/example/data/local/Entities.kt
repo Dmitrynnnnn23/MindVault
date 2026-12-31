@@ -9,13 +9,51 @@ import androidx.room.TypeConverter
 enum class TopicType(
     val displayName: String,
     val tag: String,
-    val isProgrammingType: Boolean
+    val isProgrammingType: Boolean,
+    val starterLearned: String,
+    val starterUnderstood: String,
+    val starterThoughts: String
 ) {
-    ECONOMICS("Экономика", "экономика", false),
-    PSYCHOLOGY("Психология", "психология", false),
-    MATH("Математика", "математика", false),
-    PROGRAMMING_ALGORITHMS("Программирование и Алгоритмы", "программирование_алгоритмы", true),
-    MACHINE_LEARNING("Машинное обучение", "машинное_обучение", true);
+    ECONOMICS(
+        displayName = "Экономика",
+        tag = "экономика",
+        isProgrammingType = false,
+        starterLearned = "В основе этой темы лежит экономический механизм: ",
+        starterUnderstood = "Простыми словами, на рынке это работает так: ",
+        starterThoughts = "В реальной экономике или финансах это проявляется в том, что "
+    ),
+    PSYCHOLOGY(
+        displayName = "Психология",
+        tag = "психология",
+        isProgrammingType = false,
+        starterLearned = "С точки зрения психологии этот феномен объясняется тем, что ",
+        starterUnderstood = "В повседневном поведении и мышлении это выглядит так: ",
+        starterThoughts = "Этот психологический паттерн можно учитывать на практике, чтобы "
+    ),
+    MATH(
+        displayName = "Математика",
+        tag = "математика",
+        isProgrammingType = false,
+        starterLearned = "Формально это понятие определяется через ",
+        starterUnderstood = "Интуитивный и геометрический смысл здесь в том, что ",
+        starterThoughts = "Эта математическая идея связывается с другими разделами через "
+    ),
+    PROGRAMMING_ALGORITHMS(
+        displayName = "Программирование и Алгоритмы",
+        tag = "программирование_алгоритмы",
+        isProgrammingType = true,
+        starterLearned = "Этот алгоритм / подход решает задачу за счёт ",
+        starterUnderstood = "Ключевая идея реализации и сложность по времени/памяти: ",
+        starterThoughts = "В реальном коде это стоит применять в задачах, где "
+    ),
+    MACHINE_LEARNING(
+        displayName = "Машинное обучение",
+        tag = "машинное_обучение",
+        isProgrammingType = true,
+        starterLearned = "Идея этого метода машинного обучения заключается в том, что ",
+        starterUnderstood = "На интуитивном уровне модель обучается и обобщает данные так: ",
+        starterThoughts = "На практике этот подход стоит проверить на данных, где "
+    );
 
     companion object {
         fun fromName(value: String): TopicType =

@@ -20,10 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
-import androidx.compose.material.icons.automirrored.rounded.NavigateNext
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.NavigateBefore
+import androidx.compose.material.icons.automirrored.outlined.NavigateNext
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.example.ui.components.OutlinedIconRing
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SurfaceCard
@@ -130,7 +131,13 @@ fun PdfReaderScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад", tint = TextPrimary)
+                        OutlinedIconRing(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Назад",
+                            tint = TextPrimary,
+                            ringSize = 32.dp,
+                            iconSize = 19.dp
+                        )
                     }
                 },
                 actions = {
@@ -151,10 +158,12 @@ fun PdfReaderScreen(
                             }
                         }
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        OutlinedIconRing(
+                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                             contentDescription = "Открыть во внешнем приложении",
-                            tint = CyanAccent
+                            tint = CyanAccent,
+                            ringSize = 32.dp,
+                            iconSize = 19.dp
                         )
                     }
                 },
@@ -180,10 +189,12 @@ fun PdfReaderScreen(
                             onClick = { if (currentPage > 0) currentPage-- },
                             enabled = currentPage > 0
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.NavigateBefore,
+                            OutlinedIconRing(
+                                imageVector = Icons.AutoMirrored.Outlined.NavigateBefore,
                                 contentDescription = "Предыдущая страница",
-                                tint = if (currentPage > 0) CyanAccent else TextSecondary
+                                tint = if (currentPage > 0) CyanAccent else TextSecondary,
+                                ringSize = 34.dp,
+                                iconSize = 20.dp
                             )
                         }
                         Surface(
@@ -201,10 +212,12 @@ fun PdfReaderScreen(
                             onClick = { if (currentPage < pageCount - 1) currentPage++ },
                             enabled = currentPage < pageCount - 1
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.NavigateNext,
+                            OutlinedIconRing(
+                                imageVector = Icons.AutoMirrored.Outlined.NavigateNext,
                                 contentDescription = "Следующая страница",
-                                tint = if (currentPage < pageCount - 1) CyanAccent else TextSecondary
+                                tint = if (currentPage < pageCount - 1) CyanAccent else TextSecondary,
+                                ringSize = 34.dp,
+                                iconSize = 20.dp
                             )
                         }
                     }

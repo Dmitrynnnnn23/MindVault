@@ -50,10 +50,11 @@ class GoogleDriveSyncRepository(
         }
         val auth = "Bearer $accessToken"
         try {
-            val folderId = findOrCreateFolder(auth)
+            val folderResult = findOrCreateFolder(auth)
+            val folderId = folderResult.first
                 ?: return@withContext DriveSyncOutcome(
                     succeeded = false,
-                    message = "Не удалось открыть или создать папку «$FOLDER_NAME» на Google Диске"
+                    message = folderResult.second
                 )
 
             val allTopics = dao.getAllTopicsOnce()
@@ -214,19 +215,48 @@ class GoogleDriveSyncRepository(
         }
     }
 
-    private suspend fun findOrCreateFolder(authHeader: String): String? {
+    private suspend fun findOrCreateFolder(authHeader: String): Pair<String?, String> {
         val listResp = api.listFiles(
             authHeader = authHeader,
             query = "mimeType = 'application/vnd.google-apps.folder' and name = '$FOLDER_NAME' and trashed = false"
         )
+        if (!listResp.isSuccessful) {
+            return null to formatDriveHttpError(listResp.code(), listResp.errorBody()?.string())
+        }
         val existing = listResp.body()?.files?.firstOrNull()
-        if (existing != null) return existing.id
+        if (existing != null) return existing.id to ""
 
         val createResp = api.createFolder(
             authHeader = authHeader,
             request = DriveCreateFolderRequest(name = FOLDER_NAME)
         )
-        return createResp.body()?.id
+        if (!createResp.isSuccessful) {
+            return null to formatDriveHttpError(createResp.code(), createResp.errorBody()?.string())
+        }
+        val createdId = createResp.body()?.id
+        return if (!createdId.isNullOrBlank()) {
+            createdId to ""
+        } else {
+            null to "Google Диск не вернул ID папки «$FOLDER_NAME». Попробуйте снова."
+        }
+    }
+
+    private fun formatDriveHttpError(code: Int, rawError: String?): String {
+        val body = rawError.orEmpty()
+        return when (code) {
+            401 -> "Токен Google Диска недействителен или истёк (HTTP 401). Нажмите «Подключить Google Диск» ещё раз."
+            403 -> {
+                if (body.contains("accessNotConfigured", ignoreCase = true) ||
+                    body.contains("has not been used", ignoreCase = true) ||
+                    body.contains("disabled", ignoreCase = true)
+                ) {
+                    "Google Drive API отключён в проекте gen-lang-client-0923140266 (HTTP 403). Включите «Google Drive API» в Google Cloud Console → APIs & Services → Library."
+                } else {
+                    "Нет доступа к Google Диску (HTTP 403). Проверьте, что включён Google Drive API и ваш аккаунт добавлен в Test users."
+                }
+            }
+            else -> "Ошибка Google Drive API (HTTP $code). Проверьте сеть и настройки доступа."
+        }
     }
 
     private fun buildSourcesIndexJson(

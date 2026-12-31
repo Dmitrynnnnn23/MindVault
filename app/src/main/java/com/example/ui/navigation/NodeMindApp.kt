@@ -1,43 +1,60 @@
 package com.example.ui.navigation
 
 import android.net.Uri
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Book
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Hub
-import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.rounded.Book
-import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.Quiz
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -49,19 +66,21 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.ui.components.StoicMusicDialog
+import com.example.ui.components.StoicMusicHost
 import com.example.ui.screens.GapsAndStatsScreen
 import com.example.ui.screens.KnowledgeGraphScreen
 import com.example.ui.screens.PdfReaderScreen
 import com.example.ui.screens.TelegramAndSettingsScreen
 import com.example.ui.screens.TopicDetailScreen
 import com.example.ui.screens.TopicsScreen
-import com.example.ui.theme.CoralRedAccent
 import com.example.ui.theme.CyanAccent
+import com.example.ui.theme.DividerHairline
 import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.SurfaceLow
+import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.WhiteAccent
 import com.example.ui.viewmodel.NodeMindViewModel
 import kotlinx.coroutines.flow.collectLatest
 
@@ -83,15 +102,14 @@ object Routes {
 private data class TopLevelDestination(
     val route: String,
     val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
+    val icon: ImageVector
 )
 
 private val topLevelDestinations = listOf(
-    TopLevelDestination(Routes.TOPICS, "Темы", Icons.Rounded.Book, Icons.Outlined.Book),
-    TopLevelDestination(Routes.GRAPH, "Граф", Icons.Rounded.Hub, Icons.Outlined.Hub),
-    TopLevelDestination(Routes.GAPS, "Пробелы", Icons.Rounded.Quiz, Icons.Outlined.Quiz),
-    TopLevelDestination(Routes.TELEGRAM, "Сервисы", Icons.Rounded.Tune, Icons.Outlined.Tune)
+    TopLevelDestination(Routes.TOPICS, "Темы", Icons.Outlined.Folder),
+    TopLevelDestination(Routes.GRAPH, "Граф", Icons.Outlined.Hub),
+    TopLevelDestination(Routes.GAPS, "Пробелы", Icons.Outlined.HelpOutline),
+    TopLevelDestination(Routes.TELEGRAM, "Сервисы", Icons.Outlined.Tune)
 )
 
 @Composable
@@ -116,6 +134,11 @@ fun NodeMindApp(
     val isLlmBusy by viewModel.isLlmBusy.collectAsStateWithLifecycle()
     val isDriveSyncing by viewModel.isDriveSyncing.collectAsStateWithLifecycle()
     val lastDriveOutcome by viewModel.lastDriveOutcome.collectAsStateWithLifecycle()
+    val isAutoGraphBusy by viewModel.isAutoGraphBusy.collectAsStateWithLifecycle()
+    val learningSuggestions by viewModel.learningSuggestions.collectAsStateWithLifecycle()
+    val isSuggestionsBusy by viewModel.isSuggestionsBusy.collectAsStateWithLifecycle()
+
+    var showMusicDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.snackbarEvents.collectLatest { message ->
@@ -165,46 +188,81 @@ fun NodeMindApp(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (showTopLevelNav && !useNavRail) {
-                    NavigationBar(
-                        containerColor = SurfaceLow,
-                        contentColor = TextPrimary
+                    Surface(
+                        color = SurfaceLow,
+                        tonalElevation = 0.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        topLevelDestinations.forEach { dest ->
-                            val selected = currentRoute == dest.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateTopLevel(dest.route) },
-                                modifier = Modifier.testTag("nav_${dest.route}"),
-                                icon = {
-                                    if (dest.route == Routes.GAPS && stats.openGaps > 0) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge(containerColor = CoralRedAccent, contentColor = TextPrimary) {
-                                                    Text(stats.openGaps.coerceAtMost(99).toString())
-                                                }
-                                            }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(thickness = 0.5.dp, color = DividerHairline)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(58.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                topLevelDestinations.forEach { dest ->
+                                    val selected = currentRoute == dest.route
+                                    val iconTint by animateColorAsState(
+                                        targetValue = if (selected) CyanAccent else TextMuted,
+                                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                        label = "nav_icon_tint"
+                                    )
+                                    val indicatorWidth by animateDpAsState(
+                                        targetValue = if (selected) 38.dp else 0.dp,
+                                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                        label = "nav_indicator_width"
+                                    )
+                                    val interactionSource = remember { MutableInteractionSource() }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clickable(
+                                                interactionSource = interactionSource,
+                                                indication = ripple(bounded = true, color = CyanAccent.copy(alpha = 0.16f)),
+                                                onClick = { navigateTopLevel(dest.route) }
+                                            )
+                                            .testTag("nav_${dest.route}")
+                                    ) {
+                                        // Google AI Studio-style sleek rounded top accent bar
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopCenter)
+                                                .padding(top = 1.dp)
+                                                .width(indicatorWidth)
+                                                .height(2.5.dp)
+                                                .clip(RoundedCornerShape(50))
+                                                .background(CyanAccent)
+                                        )
+
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.Center)
+                                                .size(28.dp),
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
-                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                contentDescription = dest.label
+                                                imageVector = dest.icon,
+                                                contentDescription = dest.label,
+                                                tint = iconTint,
+                                                modifier = Modifier.size(23.dp)
                                             )
+                                            if (dest.route == Routes.GAPS && stats.openGaps > 0) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(CyanAccent)
+                                                )
+                                            }
                                         }
-                                    } else {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = dest.label
-                                        )
                                     }
-                                },
-                                label = { Text(dest.label, style = MaterialTheme.typography.labelSmall) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = CyanAccent,
-                                    selectedTextColor = CyanAccent,
-                                    indicatorColor = SurfaceElevated,
-                                    unselectedIconColor = TextSecondary,
-                                    unselectedTextColor = TextSecondary
-                                )
-                            )
+                                }
+                            }
                         }
                     }
                 }
@@ -222,85 +280,131 @@ fun NodeMindApp(
                     ) {
                         topLevelDestinations.forEach { dest ->
                             val selected = currentRoute == dest.route
+                            val iconTint by animateColorAsState(
+                                targetValue = if (selected) CyanAccent else TextMuted,
+                                animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                label = "rail_icon_tint"
+                            )
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateTopLevel(dest.route) },
+                                alwaysShowLabel = false,
                                 modifier = Modifier.testTag("rail_${dest.route}"),
                                 icon = {
-                                    if (dest.route == Routes.GAPS && stats.openGaps > 0) {
-                                        BadgedBox(
-                                            badge = {
-                                                Badge(containerColor = CoralRedAccent, contentColor = TextPrimary) {
-                                                    Text(stats.openGaps.coerceAtMost(99).toString())
-                                                }
-                                            }
-                                        ) {
-                                            Icon(
-                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                contentDescription = dest.label
+                                    Box(
+                                        modifier = Modifier.size(28.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = dest.icon,
+                                            contentDescription = dest.label,
+                                            tint = iconTint,
+                                            modifier = Modifier.size(23.dp)
+                                        )
+                                        if (dest.route == Routes.GAPS && stats.openGaps > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(CyanAccent)
                                             )
                                         }
-                                    } else {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = dest.label
-                                        )
                                     }
                                 },
-                                label = { Text(dest.label) },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = CyanAccent,
-                                    selectedTextColor = CyanAccent,
-                                    indicatorColor = SurfaceElevated,
-                                    unselectedIconColor = TextSecondary,
-                                    unselectedTextColor = TextSecondary
+                                    indicatorColor = Color.Transparent,
+                                    unselectedIconColor = TextMuted
                                 )
                             )
                         }
                     }
+                    VerticalDivider(thickness = 0.5.dp, color = DividerHairline)
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    NavHost(
-                        navController = navController,
-                        startDestination = Routes.TOPICS,
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        composable(Routes.TOPICS) {
-                            TopicsScreen(
-                                topics = topicsWithCounts,
-                                stats = stats,
-                                onTopicClick = { id ->
-                                    navController.navigate(Routes.topicDetail(id))
-                                },
-                                onCreateTopic = { title, type, difficulty ->
-                                    viewModel.createTopic(
-                                        title = title,
-                                        type = type,
-                                        difficulty = difficulty,
-                                        onCreated = { newTopicId ->
-                                            navController.navigate(Routes.topicDetail(newTopicId))
-                                        }
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        NavHost(
+                            navController = navController,
+                            startDestination = Routes.TOPICS,
+                            enterTransition = {
+                                fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing)) +
+                                    scaleIn(
+                                        initialScale = 0.985f,
+                                        animationSpec = tween(220, easing = FastOutSlowInEasing)
                                     )
-                                }
-                            )
-                        }
+                            },
+                            exitTransition = {
+                                fadeOut(animationSpec = tween(170, easing = FastOutSlowInEasing))
+                            },
+                            popEnterTransition = {
+                                fadeIn(animationSpec = tween(210, easing = FastOutSlowInEasing))
+                            },
+                            popExitTransition = {
+                                fadeOut(animationSpec = tween(170, easing = FastOutSlowInEasing))
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            composable(Routes.TOPICS) {
+                                TopicsScreen(
+                                    topics = topicsWithCounts,
+                                    stats = stats,
+                                    settings = settings,
+                                    suggestions = learningSuggestions,
+                                    isSuggestionsBusy = isSuggestionsBusy,
+                                    onOpenMusicDialog = { showMusicDialog = true },
+                                    onRefreshSuggestions = { silent -> viewModel.refreshLlmSuggestions(silent = silent) },
+                                    onAcceptSuggestedTopic = { item ->
+                                        viewModel.acceptSuggestedTopic(item)
+                                    },
+                                    onDismissSuggestedTopic = { itemId ->
+                                        viewModel.dismissSuggestedTopic(itemId)
+                                    },
+                                    onQuestionUnderstood = { questionId ->
+                                        viewModel.markDiagnosticQuestionUnderstood(questionId)
+                                    },
+                                    onQuestionNotUnderstood = { item ->
+                                        viewModel.markDiagnosticQuestionNotUnderstood(item)
+                                    },
+                                    onTopicClick = { id ->
+                                        navController.navigate(Routes.topicDetail(id))
+                                    },
+                                    onCreateTopic = { title, type, difficulty ->
+                                        viewModel.createTopic(
+                                            title = title,
+                                            type = type,
+                                            difficulty = difficulty,
+                                            onCreated = { newTopicId ->
+                                                navController.navigate(Routes.topicDetail(newTopicId))
+                                            }
+                                        )
+                                    }
+                                )
+                            }
 
-                        composable(Routes.GRAPH) {
-                            KnowledgeGraphScreen(
-                                topics = topicsWithCounts,
-                                links = allLinks,
-                                onOpenTopic = { id ->
-                                    navController.navigate(Routes.topicDetail(id))
-                                },
-                                onCreateLink = { src, dst, label ->
-                                    viewModel.addTopicLink(src, dst, label)
-                                },
-                                onDeleteLink = { linkId ->
-                                    viewModel.deleteTopicLink(linkId)
-                                }
-                            )
-                        }
+                            composable(Routes.GRAPH) {
+                                KnowledgeGraphScreen(
+                                    topics = topicsWithCounts,
+                                    links = allLinks,
+                                    isLlmConfigured = settings.isLlmConfigured,
+                                    isAutoGraphBusy = isAutoGraphBusy,
+                                    stoicMusicEnabled = settings.stoicMusicEnabled,
+                                    onAutoBuildGraph = { force ->
+                                        viewModel.autoBuildGraphIfLlmConnected(force = force, silent = !force)
+                                    },
+                                    onOpenMusicDialog = { showMusicDialog = true },
+                                    onOpenTopic = { id ->
+                                        navController.navigate(Routes.topicDetail(id))
+                                    },
+                                    onCreateLink = { src, dst, label ->
+                                        viewModel.addTopicLink(src, dst, label)
+                                    },
+                                    onDeleteLink = { linkId ->
+                                        viewModel.deleteTopicLink(linkId)
+                                    }
+                                )
+                            }
 
                         composable(Routes.GAPS) {
                             GapsAndStatsScreen(
@@ -373,7 +477,31 @@ fun NodeMindApp(
                                     type = NavType.LongType
                                     defaultValue = -1L
                                 }
-                            )
+                            ),
+                            enterTransition = {
+                                slideInHorizontally(
+                                    animationSpec = tween(260, easing = FastOutSlowInEasing),
+                                    initialOffsetX = { it / 4 }
+                                ) + fadeIn(animationSpec = tween(210, easing = FastOutSlowInEasing))
+                            },
+                            exitTransition = {
+                                slideOutHorizontally(
+                                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                    targetOffsetX = { -it / 10 }
+                                ) + fadeOut(animationSpec = tween(180))
+                            },
+                            popEnterTransition = {
+                                slideInHorizontally(
+                                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                                    initialOffsetX = { -it / 8 }
+                                ) + fadeIn(animationSpec = tween(200, easing = FastOutSlowInEasing))
+                            },
+                            popExitTransition = {
+                                slideOutHorizontally(
+                                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                                    targetOffsetX = { it / 4 }
+                                ) + fadeOut(animationSpec = tween(180))
+                            }
                         ) { entry ->
                             val topicId = entry.arguments?.getLong("topicId") ?: return@composable
                             val gapId = entry.arguments?.getLong("gapId")?.takeIf { it > 0L }
@@ -396,7 +524,19 @@ fun NodeMindApp(
                             arguments = listOf(
                                 navArgument("path") { type = NavType.StringType },
                                 navArgument("title") { type = NavType.StringType }
-                            )
+                            ),
+                            enterTransition = {
+                                slideInHorizontally(
+                                    animationSpec = tween(260, easing = FastOutSlowInEasing),
+                                    initialOffsetX = { it / 4 }
+                                ) + fadeIn(animationSpec = tween(210, easing = FastOutSlowInEasing))
+                            },
+                            popExitTransition = {
+                                slideOutHorizontally(
+                                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                                    targetOffsetX = { it / 4 }
+                                ) + fadeOut(animationSpec = tween(180))
+                            }
                         ) { entry ->
                             val path = entry.arguments?.getString("path").orEmpty()
                             val title = entry.arguments?.getString("title").orEmpty()
@@ -407,8 +547,29 @@ fun NodeMindApp(
                             )
                         }
                     }
+                    }
+
+                    // Persistent Stoic ambient synthesizer + collapsible YouTube bar
+                    StoicMusicHost(
+                        settings = settings,
+                        onDisableMusic = { viewModel.setStoicMusicEnabled(false) },
+                        onOpenMusicManager = { showMusicDialog = true }
+                    )
                 }
             }
         }
+    }
+
+    if (showMusicDialog) {
+        StoicMusicDialog(
+            settings = settings,
+            onToggleEnabled = { viewModel.setStoicMusicEnabled(it) },
+            onSelectTrack = { viewModel.setActiveMusicTrack(it) },
+            onAddYoutubeTrack = { title, url, videoId ->
+                viewModel.addYoutubeMusicTrack(title, url, videoId)
+            },
+            onRemoveYoutubeTrack = { viewModel.removeYoutubeMusicTrack(it) },
+            onDismiss = { showMusicDialog = false }
+        )
     }
 }

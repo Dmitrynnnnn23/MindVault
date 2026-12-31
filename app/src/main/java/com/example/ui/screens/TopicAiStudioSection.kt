@@ -2,6 +2,9 @@ package com.example.ui.screens
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -29,16 +32,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FactCheck
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FactCheck
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -74,10 +77,13 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.res.ResourcesCompat
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.llm.DiagramEdge
 import com.example.data.llm.DiagramNode
 import com.example.data.llm.DiagramSpec
@@ -86,7 +92,10 @@ import com.example.data.local.KnowledgeGapEntity
 import com.example.data.local.TopicAiArtifactEntity
 import com.example.data.local.TopicEntity
 import com.example.data.preferences.UserSettings
+import com.example.ui.components.ElevatedPrimaryButton
+import com.example.ui.components.OutlinedIconRing
 import com.example.ui.components.TechCard
+import com.example.ui.components.buttonDepthShadow
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CodeTextStyle
@@ -102,6 +111,7 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VioletAccent
+import com.example.ui.theme.WhiteAccent
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -165,10 +175,12 @@ fun TopicAiStudioSection(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Key,
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.Key,
                             contentDescription = null,
-                            tint = AmberAccent
+                            tint = AmberAccent,
+                            ringSize = 34.dp,
+                            iconSize = 18.dp
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -206,11 +218,12 @@ fun TopicAiStudioSection(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
+                            OutlinedIconRing(
+                                imageVector = Icons.Outlined.AutoAwesome,
                                 contentDescription = null,
                                 tint = if (settings.llmKeyVerified) EmeraldAccent else CyanAccent,
-                                modifier = Modifier.size(18.dp)
+                                ringSize = 28.dp,
+                                iconSize = 15.dp
                             )
                             Text(
                                 text = settings.llmVerifiedLabel.ifBlank {
@@ -251,6 +264,21 @@ fun TopicAiStudioSection(
                         AiStudioTab.DIAGRAMS -> CyanAccent
                         AiStudioTab.IMAGES -> VioletAccent
                     }
+                    val bgColor by animateColorAsState(
+                        targetValue = if (selected) accent.copy(alpha = 0.2f) else SurfaceCard,
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                        label = "ai_tab_bg"
+                    )
+                    val borderColor by animateColorAsState(
+                        targetValue = if (selected) accent else BorderSubtle,
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                        label = "ai_tab_border"
+                    )
+                    val labelColor by animateColorAsState(
+                        targetValue = if (selected) accent else TextSecondary,
+                        animationSpec = tween(180, easing = FastOutSlowInEasing),
+                        label = "ai_tab_label"
+                    )
                     Surface(
                         modifier = Modifier
                             .weight(1f)
@@ -258,8 +286,8 @@ fun TopicAiStudioSection(
                             .clickable { activeTab = tab }
                             .testTag("ai_tab_${tab.name.lowercase()}"),
                         shape = RoundedCornerShape(12.dp),
-                        color = if (selected) accent.copy(alpha = 0.2f) else SurfaceCard,
-                        border = BorderStroke(1.dp, if (selected) accent else BorderSubtle)
+                        color = bgColor,
+                        border = BorderStroke(1.dp, borderColor)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
@@ -269,7 +297,7 @@ fun TopicAiStudioSection(
                             Text(
                                 text = if (count > 0) "${tab.label} ($count)" else tab.label,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) accent else TextSecondary,
+                                color = labelColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -288,9 +316,15 @@ fun TopicAiStudioSection(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Rounded.FactCheck, contentDescription = null, tint = EmeraldAccent)
+                            OutlinedIconRing(
+                                imageVector = Icons.Outlined.FactCheck,
+                                contentDescription = null,
+                                tint = EmeraldAccent,
+                                ringSize = 32.dp,
+                                iconSize = 17.dp
+                            )
                             Text(
                                 text = "Проверка понимания через LLM",
                                 style = MaterialTheme.typography.titleMedium,
@@ -316,18 +350,12 @@ fun TopicAiStudioSection(
                                 .testTag("llm_check_focus_input")
                         )
                         Spacer(modifier = Modifier.height(10.dp))
-                        Button(
+                        ElevatedPrimaryButton(
                             onClick = {
                                 onRunKnowledgeCheck(checkFocus)
                                 checkFocus = ""
                             },
                             enabled = settings.isLlmConfigured && !isLlmBusy,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = EmeraldAccent,
-                                contentColor = ObsidianBg,
-                                disabledContainerColor = SurfaceElevated,
-                                disabledContentColor = TextMuted
-                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("llm_run_check_button")
@@ -341,7 +369,14 @@ fun TopicAiStudioSection(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Проверяю знания...")
                             } else {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                OutlinedIconRing(
+                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = if (settings.isLlmConfigured) ObsidianBg else TextMuted,
+                                    ringColor = if (settings.isLlmConfigured) ObsidianBg.copy(alpha = 0.35f) else WhiteAccent.copy(alpha = 0.3f),
+                                    ringSize = 24.dp,
+                                    iconSize = 14.dp
+                                )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Проверить знания")
                             }
@@ -377,9 +412,15 @@ fun TopicAiStudioSection(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Rounded.AccountTree, contentDescription = null, tint = CyanAccent)
+                            OutlinedIconRing(
+                                imageVector = Icons.Outlined.Hub,
+                                contentDescription = null,
+                                tint = CyanAccent,
+                                ringSize = 32.dp,
+                                iconSize = 17.dp
+                            )
                             Text(
                                 text = "Интерактивные диаграммы знаний",
                                 style = MaterialTheme.typography.titleMedium,
@@ -404,18 +445,12 @@ fun TopicAiStudioSection(
                                 .testTag("llm_diagram_prompt_input")
                         )
                         Spacer(modifier = Modifier.height(10.dp))
-                        Button(
+                        ElevatedPrimaryButton(
                             onClick = {
                                 onGenerateDiagram(diagramPrompt)
                                 diagramPrompt = ""
                             },
                             enabled = settings.isLlmConfigured && !isLlmBusy,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = CyanAccent,
-                                contentColor = ObsidianBg,
-                                disabledContainerColor = SurfaceElevated,
-                                disabledContentColor = TextMuted
-                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("llm_generate_diagram_button")
@@ -429,7 +464,14 @@ fun TopicAiStudioSection(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Строю диаграмму...")
                             } else {
-                                Icon(Icons.Rounded.AccountTree, contentDescription = null, modifier = Modifier.size(18.dp))
+                                OutlinedIconRing(
+                                    imageVector = Icons.Outlined.Hub,
+                                    contentDescription = null,
+                                    tint = if (settings.isLlmConfigured) ObsidianBg else TextMuted,
+                                    ringColor = if (settings.isLlmConfigured) ObsidianBg.copy(alpha = 0.35f) else WhiteAccent.copy(alpha = 0.3f),
+                                    ringSize = 24.dp,
+                                    iconSize = 14.dp
+                                )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Создать диаграмму")
                             }
@@ -474,9 +516,15 @@ fun TopicAiStudioSection(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Rounded.Image, contentDescription = null, tint = VioletAccent)
+                            OutlinedIconRing(
+                                imageVector = Icons.Outlined.Image,
+                                contentDescription = null,
+                                tint = VioletAccent,
+                                ringSize = 32.dp,
+                                iconSize = 17.dp
+                            )
                             Text(
                                 text = "Картинки знаний через LLM",
                                 style = MaterialTheme.typography.titleMedium,
@@ -501,18 +549,12 @@ fun TopicAiStudioSection(
                                 .testTag("llm_image_prompt_input")
                         )
                         Spacer(modifier = Modifier.height(10.dp))
-                        Button(
+                        ElevatedPrimaryButton(
                             onClick = {
                                 onGenerateImage(imagePrompt)
                                 imagePrompt = ""
                             },
                             enabled = settings.isLlmConfigured && !isLlmBusy,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = VioletAccent,
-                                contentColor = ObsidianBg,
-                                disabledContainerColor = SurfaceElevated,
-                                disabledContentColor = TextMuted
-                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("llm_generate_image_button")
@@ -526,7 +568,14 @@ fun TopicAiStudioSection(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Генерирую картинку...")
                             } else {
-                                Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                OutlinedIconRing(
+                                    imageVector = Icons.Outlined.Image,
+                                    contentDescription = null,
+                                    tint = if (settings.isLlmConfigured) ObsidianBg else TextMuted,
+                                    ringColor = if (settings.isLlmConfigured) ObsidianBg.copy(alpha = 0.35f) else WhiteAccent.copy(alpha = 0.3f),
+                                    ringSize = 24.dp,
+                                    iconSize = 14.dp
+                                )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Создать картинку")
                             }
@@ -681,11 +730,12 @@ private fun KnowledgeCheckArtifactCard(
                 LlmModelBadge(modelName = artifact.modelName, accent = EmeraldAccent)
             }
             IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Rounded.Delete,
+                OutlinedIconRing(
+                    imageVector = Icons.Outlined.Delete,
                     contentDescription = "Удалить проверку",
                     tint = TextMuted,
-                    modifier = Modifier.size(18.dp)
+                    ringSize = 30.dp,
+                    iconSize = 16.dp
                 )
             }
         }
@@ -752,11 +802,12 @@ private fun DiagramArtifactCard(
                 LlmModelBadge(modelName = artifact.modelName, accent = CyanAccent)
             }
             IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Rounded.Delete,
+                OutlinedIconRing(
+                    imageVector = Icons.Outlined.Delete,
                     contentDescription = "Удалить диаграмму",
                     tint = TextMuted,
-                    modifier = Modifier.size(18.dp)
+                    ringSize = 30.dp,
+                    iconSize = 16.dp
                 )
             }
         }
@@ -816,27 +867,38 @@ private fun DiagramArtifactCard(
         ) {
             OutlinedButton(
                 onClick = onEditManual,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .weight(1f)
+                    .buttonDepthShadow(shape = RoundedCornerShape(12.dp), elevation = 6.dp)
                     .testTag("diagram_edit_manual_${artifact.id}"),
-                border = BorderStroke(1.dp, CyanAccent)
+                border = BorderStroke(0.75.dp, CyanAccent.copy(alpha = 0.7f))
             ) {
-                Icon(Icons.Rounded.Edit, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(16.dp))
+                OutlinedIconRing(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = null,
+                    tint = CyanAccent,
+                    ringSize = 24.dp,
+                    iconSize = 13.dp
+                )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Править", color = CyanAccent)
             }
-            Button(
+            ElevatedPrimaryButton(
                 onClick = onRefineWithLlm,
                 enabled = !isBusy,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = IndigoAccent,
-                    contentColor = TextPrimary
-                ),
                 modifier = Modifier
                     .weight(1f)
                     .testTag("diagram_refine_llm_${artifact.id}")
             ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                OutlinedIconRing(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = null,
+                    tint = if (!isBusy) ObsidianBg else TextMuted,
+                    ringColor = if (!isBusy) ObsidianBg.copy(alpha = 0.35f) else WhiteAccent.copy(alpha = 0.3f),
+                    ringSize = 24.dp,
+                    iconSize = 13.dp
+                )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Переделать")
             }
@@ -851,6 +913,11 @@ private fun InteractiveDiagramCanvas(
     onSelectNode: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val monoTypeface = remember(context) {
+        runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono) }.getOrNull()
+            ?: Typeface.MONOSPACE
+    }
     var scale by remember(spec) { mutableFloatStateOf(1f) }
     var pan by remember(spec) { mutableStateOf(Offset.Zero) }
     var lastCanvasSize by remember { mutableStateOf(Size.Zero) }
@@ -927,7 +994,8 @@ private fun InteractiveDiagramCanvas(
         val edgeLabelPaint = Paint().apply {
             isAntiAlias = true
             color = TextSecondary.toArgb()
-            textSize = (24f * scale).coerceIn(18f, 32f)
+            textSize = (23f * scale).coerceIn(17f, 30f)
+            typeface = monoTypeface
             textAlign = Paint.Align.CENTER
         }
 
@@ -978,8 +1046,8 @@ private fun InteractiveDiagramCanvas(
         val nodeTextPaint = Paint().apply {
             isAntiAlias = true
             color = TextPrimary.toArgb()
-            textSize = (28f * scale).coerceIn(20f, 38f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = (26f * scale).coerceIn(19f, 36f)
+            typeface = Typeface.create(monoTypeface, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
 
@@ -1137,11 +1205,12 @@ private fun KnowledgeImageArtifactCard(
                 LlmModelBadge(modelName = artifact.modelName, accent = VioletAccent)
             }
             IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Rounded.Delete,
+                OutlinedIconRing(
+                    imageVector = Icons.Outlined.Delete,
                     contentDescription = "Удалить картинку",
                     tint = TextMuted,
-                    modifier = Modifier.size(18.dp)
+                    ringSize = 30.dp,
+                    iconSize = 16.dp
                 )
             }
         }
@@ -1169,37 +1238,37 @@ private fun KnowledgeImageArtifactCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            Surface(
-                shape = CircleShape,
-                color = ObsidianBg.copy(alpha = 0.72f),
+            OutlinedIconRing(
+                imageVector = Icons.Outlined.ZoomIn,
+                contentDescription = "Открыть крупно",
+                tint = TextPrimary,
+                ringSize = 34.dp,
+                iconSize = 18.dp,
+                containerColor = ObsidianBg.copy(alpha = 0.72f),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ZoomIn,
-                    contentDescription = "Открыть крупно",
-                    tint = TextPrimary,
-                    modifier = Modifier.padding(8.dp).size(18.dp)
-                )
-            }
+            )
         }
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        Button(
+        ElevatedPrimaryButton(
             onClick = onRegenerate,
             enabled = !isBusy,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = VioletAccent,
-                contentColor = ObsidianBg
-            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("regenerate_image_button_${artifact.id}")
         ) {
-            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(6.dp))
+            OutlinedIconRing(
+                imageVector = Icons.Outlined.Refresh,
+                contentDescription = null,
+                tint = if (!isBusy) ObsidianBg else TextMuted,
+                ringColor = if (!isBusy) ObsidianBg.copy(alpha = 0.35f) else WhiteAccent.copy(alpha = 0.3f),
+                ringSize = 24.dp,
+                iconSize = 14.dp
+            )
+            Spacer(modifier = Modifier.width(8.dp))
             Text("Не понравилось — переделать")
         }
     }
@@ -1298,10 +1367,12 @@ private fun DiagramManualEditorDialog(
                                             edges = edges.filterNot { it.fromId == removedId || it.toId == removedId }
                                         }
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Delete,
+                                        OutlinedIconRing(
+                                            imageVector = Icons.Outlined.Delete,
                                             contentDescription = "Удалить узел",
-                                            tint = CoralRedAccent
+                                            tint = CoralRedAccent,
+                                            ringSize = 30.dp,
+                                            iconSize = 16.dp
                                         )
                                     }
                                 }
@@ -1383,7 +1454,13 @@ private fun DiagramManualEditorDialog(
                             border = BorderStroke(1.dp, CyanAccent),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(16.dp))
+                            OutlinedIconRing(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = null,
+                                tint = CyanAccent,
+                                ringSize = 24.dp,
+                                iconSize = 14.dp
+                            )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Добавить узел", color = CyanAccent)
                         }
@@ -1423,11 +1500,12 @@ private fun DiagramManualEditorDialog(
                             IconButton(
                                 onClick = { edges = edges.toMutableList().also { it.removeAt(idx) } }
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Delete,
+                                OutlinedIconRing(
+                                    imageVector = Icons.Outlined.Delete,
                                     contentDescription = "Удалить связь",
                                     tint = TextMuted,
-                                    modifier = Modifier.size(18.dp)
+                                    ringSize = 28.dp,
+                                    iconSize = 15.dp
                                 )
                             }
                         }
@@ -1499,7 +1577,7 @@ private fun DiagramManualEditorDialog(
             TextButton(onClick = onDismiss) { Text("Отмена", color = TextSecondary) }
         },
         confirmButton = {
-            Button(
+            ElevatedPrimaryButton(
                 onClick = {
                     val cleanNodes = nodes.filter { it.label.isNotBlank() }
                     val validIds = cleanNodes.map { it.id }.toSet()
@@ -1515,7 +1593,6 @@ private fun DiagramManualEditorDialog(
                         )
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = ObsidianBg),
                 modifier = Modifier.testTag("diagram_editor_save_button")
             ) {
                 Text("Сохранить")
@@ -1557,10 +1634,9 @@ private fun AiFeedbackDialog(
             TextButton(onClick = onDismiss) { Text("Отмена", color = TextSecondary) }
         },
         confirmButton = {
-            Button(
+            ElevatedPrimaryButton(
                 onClick = { onConfirm(feedback.trim()) },
                 enabled = feedback.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = ObsidianBg),
                 modifier = Modifier.testTag("ai_feedback_confirm_button")
             ) {
                 Text(confirmText)

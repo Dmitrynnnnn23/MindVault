@@ -22,22 +22,23 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudSync
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.Send
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.Replay
+import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,8 +65,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,7 +82,10 @@ import com.example.data.preferences.UserSettings
 import com.example.data.telegram.TelegramConnectionResult
 import com.example.notifications.ReminderNotificationHelper
 import com.example.notifications.ReminderScheduler
+import com.example.ui.components.ElevatedPrimaryButton
+import com.example.ui.components.OutlinedIconRing
 import com.example.ui.components.TechCard
+import com.example.ui.components.getAppSigningSha1
 import com.example.ui.components.rememberGoogleDriveSyncLauncher
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.BorderSubtle
@@ -95,6 +101,7 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VioletAccent
+import com.example.ui.theme.WhiteAccent
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -141,6 +148,11 @@ fun TelegramAndSettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val appSha1 = remember(context) { getAppSigningSha1(context) }
+    var showDriveSetupHint by remember { mutableStateOf(false) }
+    var lastDriveAuthErr by remember { mutableStateOf<String?>(null) }
+
     var hasNotificationPermission by remember {
         mutableStateOf(ReminderNotificationHelper.hasNotificationPermission(context))
     }
@@ -151,8 +163,15 @@ fun TelegramAndSettingsScreen(
     }
 
     val launchDriveAuth = rememberGoogleDriveSyncLauncher(
-        onTokenReady = onSyncGoogleDriveWithToken,
-        onError = onDriveAuthError
+        onTokenReady = { token ->
+            lastDriveAuthErr = null
+            onSyncGoogleDriveWithToken(token)
+        },
+        onError = { err ->
+            lastDriveAuthErr = err
+            showDriveSetupHint = true
+            onDriveAuthError(err)
+        }
     )
 
     var llmProvider by remember { mutableStateOf(settings.llmProvider) }
@@ -208,43 +227,59 @@ fun TelegramAndSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item(key = "header") {
-            Column {
+            Column(
+                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
-                    text = "Сервисы и Настройки",
+                    text = "Сервисы",
                     style = MaterialTheme.typography.headlineMedium,
                     color = TextPrimary
                 )
                 Text(
-                    text = "LLM API, Google Диск для источников, Telegram Bot API и пуш-напоминания",
+                    text = "LLM API · Google Диск · Telegram · Уведомления",
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    color = TextMuted
                 )
             }
         }
 
         // LLM API configuration & key validation card
         item(key = "llm_config_card") {
-            TechCard(
-                modifier = Modifier.fillMaxWidth(),
-                borderColor = VioletAccent.copy(alpha = 0.5f)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = VioletAccent)
-                    Text(
-                        text = "LLM API (проверка, диаграммы, картинки)",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = VioletAccent
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
+            Column {
                 Text(
-                    text = "Выберите провайдера и введите ваш API-ключ. При сохранении выполняется живая проверка работоспособности ключа через API.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    text = "Интеграции",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CyanAccent,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
                 )
+                TechCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    borderColor = BorderSubtle
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = CyanAccent,
+                            ringSize = 32.dp,
+                            iconSize = 17.dp
+                        )
+                        Text(
+                            text = "LLM API",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Проверка знаний, редактируемые диаграммы и картинки. При сохранении выполняется живая проверка ключа.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
                 Spacer(modifier = Modifier.height(10.dp))
 
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -260,8 +295,10 @@ fun TelegramAndSettingsScreen(
                             },
                             label = { Text(provider.displayName) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = VioletAccent.copy(alpha = 0.2f),
-                                selectedLabelColor = VioletAccent
+                                selectedContainerColor = TextPrimary,
+                                selectedLabelColor = ObsidianBg,
+                                containerColor = SurfaceCard,
+                                labelColor = TextSecondary
                             ),
                             modifier = Modifier.testTag("llm_provider_${provider.name}")
                         )
@@ -287,10 +324,12 @@ fun TelegramAndSettingsScreen(
                     visualTransformation = if (showLlmKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showLlmKey = !showLlmKey }) {
-                            Icon(
-                                imageVector = if (showLlmKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            OutlinedIconRing(
+                                imageVector = if (showLlmKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                 contentDescription = if (showLlmKey) "Скрыть ключ" else "Показать ключ",
-                                tint = TextSecondary
+                                tint = TextSecondary,
+                                ringSize = 30.dp,
+                                iconSize = 16.dp
                             )
                         }
                     },
@@ -338,7 +377,6 @@ fun TelegramAndSettingsScreen(
                     )
                 }
 
-                // Live or persisted API key validation status
                 val statusBanner: Pair<Boolean, String>? = when (llmValidationResult) {
                     is LlmKeyValidationResult.Valid -> true to llmValidationResult.detailMessage
                     is LlmKeyValidationResult.Invalid -> false to llmValidationResult.errorMessage
@@ -352,11 +390,8 @@ fun TelegramAndSettingsScreen(
                     val (ok, msg) = statusBanner
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (ok) EmeraldAccent.copy(alpha = 0.14f) else CoralRedAccent.copy(alpha = 0.14f),
-                        border = BorderStroke(
-                            1.dp,
-                            if (ok) EmeraldAccent.copy(alpha = 0.45f) else CoralRedAccent.copy(alpha = 0.45f)
-                        ),
+                        color = ObsidianBg,
+                        border = BorderStroke(0.5.dp, if (ok) CyanAccent.copy(alpha = 0.5f) else BorderSubtle),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -364,23 +399,24 @@ fun TelegramAndSettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = if (ok) Icons.Rounded.VerifiedUser else Icons.Rounded.ErrorOutline,
+                            OutlinedIconRing(
+                                imageVector = if (ok) Icons.Outlined.VerifiedUser else Icons.Outlined.ErrorOutline,
                                 contentDescription = null,
-                                tint = if (ok) EmeraldAccent else CoralRedAccent,
-                                modifier = Modifier.size(18.dp)
+                                tint = if (ok) CyanAccent else TextSecondary,
+                                ringSize = 28.dp,
+                                iconSize = 15.dp
                             )
                             Text(
                                 text = msg,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (ok) EmeraldAccent else CoralRedAccent
+                                color = if (ok) TextPrimary else TextSecondary
                             )
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
-                Button(
+                ElevatedPrimaryButton(
                     onClick = {
                         onValidateAndSaveLlmConfig(
                             llmProvider,
@@ -391,28 +427,32 @@ fun TelegramAndSettingsScreen(
                         )
                     },
                     enabled = !isLlmBusy && llmApiKey.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = VioletAccent,
-                        contentColor = ObsidianBg
-                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("llm_validate_save_button")
                 ) {
                     if (isLlmBusy) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
                             color = ObsidianBg
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Проверяю ключ через API...")
+                        Text("Проверяю ключ...")
                     } else {
-                        Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.VerifiedUser,
+                            contentDescription = null,
+                            tint = ObsidianBg,
+                            ringColor = ObsidianBg.copy(alpha = 0.38f),
+                            ringSize = 24.dp,
+                            iconSize = 14.dp
+                        )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Проверить ключ и сохранить")
                     }
                 }
+            }
             }
         }
 
@@ -427,26 +467,28 @@ fun TelegramAndSettingsScreen(
 
             TechCard(
                 modifier = Modifier.fillMaxWidth(),
-                borderColor = EmeraldAccent.copy(alpha = 0.45f)
+                borderColor = BorderSubtle
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = if (settings.driveConnected) Icons.Rounded.CloudDone else Icons.Rounded.CloudSync,
+                    OutlinedIconRing(
+                        imageVector = if (settings.driveConnected) Icons.Outlined.CloudDone else Icons.Outlined.CloudSync,
                         contentDescription = null,
-                        tint = EmeraldAccent
+                        tint = CyanAccent,
+                        ringSize = 32.dp,
+                        iconSize = 17.dp
                     )
                     Text(
-                        text = "Google Диск — синхронизация источников",
+                        text = "Google Диск — источники",
                         style = MaterialTheme.typography.titleMedium,
-                        color = EmeraldAccent
+                        color = TextPrimary
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "PDF-файлы, ссылки и их описания синхронизируются с отдельной папкой «NodeMind Sources» на вашем Google Диске. Приложение запрашивает доступ только к своим файлам.",
+                    text = "Синхронизация PDF-файлов, ссылок и описаний в папку «NodeMind Sources» на Google Диске.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -459,53 +501,122 @@ fun TelegramAndSettingsScreen(
                     )
                 }
 
-                if (lastDriveOutcome != null) {
+                val driveMessage = lastDriveAuthErr ?: lastDriveOutcome?.message
+                if (!driveMessage.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    val ok = lastDriveOutcome.succeeded
+                    val ok = lastDriveAuthErr == null && lastDriveOutcome?.succeeded == true
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (ok) EmeraldAccent.copy(alpha = 0.14f) else CoralRedAccent.copy(alpha = 0.14f),
-                        border = BorderStroke(
-                            1.dp,
-                            if (ok) EmeraldAccent.copy(alpha = 0.4f) else CoralRedAccent.copy(alpha = 0.4f)
-                        ),
+                        color = ObsidianBg,
+                        border = BorderStroke(0.5.dp, if (ok) CyanAccent.copy(alpha = 0.5f) else BorderSubtle),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = lastDriveOutcome.message,
+                            text = driveMessage,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (ok) EmeraldAccent else CoralRedAccent,
+                            color = if (ok) TextPrimary else TextSecondary,
                             modifier = Modifier.padding(10.dp)
                         )
                     }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
-                Button(
+                ElevatedPrimaryButton(
                     onClick = launchDriveAuth,
                     enabled = !isDriveSyncing,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = EmeraldAccent,
-                        contentColor = ObsidianBg
-                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("google_drive_sync_button")
                 ) {
                     if (isDriveSyncing) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
                             color = ObsidianBg
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Синхронизирую источники...")
                     } else {
-                        Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.CloudSync,
+                            contentDescription = null,
+                            tint = ObsidianBg,
+                            ringColor = ObsidianBg.copy(alpha = 0.38f),
+                            ringSize = 24.dp,
+                            iconSize = 14.dp
+                        )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             if (settings.driveConnected) "Синхронизировать с Google Диском" else "Подключить Google Диск"
                         )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { showDriveSetupHint = !showDriveSetupHint },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(0.5.dp, BorderSubtle),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("google_drive_sha1_toggle")
+                ) {
+                    Text(
+                        text = if (showDriveSetupHint) "Скрыть SHA-1 подписи APK" else "Показать SHA-1 для локального APK",
+                        color = TextSecondary
+                    )
+                }
+
+                if (showDriveSetupHint) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = ObsidianBg,
+                        border = BorderStroke(0.5.dp, BorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Для локально собранного APK добавьте Android OAuth-клиент в Google Cloud Console (проект gen-lang-client-0923140266 → APIs & Services → Credentials → Create OAuth Client ID → Android) и включите Google Drive API:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                            Text(
+                                text = "Package: ${context.packageName}",
+                                style = CodeTextStyle.copy(color = TextPrimary)
+                            )
+                            if (appSha1.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "SHA-1: $appSha1",
+                                        style = CodeTextStyle.copy(color = CyanAccent),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(appSha1))
+                                            onDriveAuthError("SHA-1 скопирован в буфер обмена")
+                                        },
+                                        modifier = Modifier.testTag("copy_sha1_button")
+                                    ) {
+                                        OutlinedIconRing(
+                                            imageVector = Icons.Outlined.ContentCopy,
+                                            contentDescription = "Скопировать SHA-1",
+                                            tint = TextPrimary,
+                                            ringSize = 30.dp,
+                                            iconSize = 15.dp
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -515,17 +626,23 @@ fun TelegramAndSettingsScreen(
         item(key = "telegram_config_card") {
             TechCard(
                 modifier = Modifier.fillMaxWidth(),
-                borderColor = TelegramBlue.copy(alpha = 0.45f)
+                borderColor = BorderSubtle
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.Send, contentDescription = null, tint = TelegramBlue)
+                    OutlinedIconRing(
+                        imageVector = Icons.Outlined.Send,
+                        contentDescription = null,
+                        tint = CyanAccent,
+                        ringSize = 32.dp,
+                        iconSize = 17.dp
+                    )
                     Text(
                         text = "Подключение Telegram-канала",
                         style = MaterialTheme.typography.titleMedium,
-                        color = TelegramBlue
+                        color = TextPrimary
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
@@ -546,10 +663,12 @@ fun TelegramAndSettingsScreen(
                     visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showToken = !showToken }) {
-                            Icon(
-                                imageVector = if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            OutlinedIconRing(
+                                imageVector = if (showToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                 contentDescription = if (showToken) "Скрыть токен" else "Показать токен",
-                                tint = TextSecondary
+                                tint = TextSecondary,
+                                ringSize = 30.dp,
+                                iconSize = 16.dp
                             )
                         }
                     },
@@ -608,11 +727,12 @@ fun TelegramAndSettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                            OutlinedIconRing(
+                                imageVector = if (ok) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline,
                                 contentDescription = null,
-                                tint = if (ok) EmeraldAccent else CoralRedAccent,
-                                modifier = Modifier.size(18.dp)
+                                tint = if (ok) CyanAccent else CoralRedAccent,
+                                ringSize = 28.dp,
+                                iconSize = 15.dp
                             )
                             Text(
                                 text = when (testResult) {
@@ -621,7 +741,7 @@ fun TelegramAndSettingsScreen(
                                     is TelegramConnectionResult.Error -> testResult.message
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (ok) EmeraldAccent else CoralRedAccent
+                                color = if (ok) TextPrimary else CoralRedAccent
                             )
                         }
                     }
@@ -635,34 +755,38 @@ fun TelegramAndSettingsScreen(
                     OutlinedButton(
                         onClick = { onTestConnection(botToken, channelId) },
                         enabled = !isTelegramBusy && botToken.isNotBlank() && channelId.isNotBlank(),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("telegram_test_button"),
-                        border = BorderStroke(1.dp, TelegramBlue)
+                        border = BorderStroke(0.5.dp, BorderSubtle)
                     ) {
                         if (isTelegramBusy) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = TelegramBlue
+                                color = CyanAccent
                             )
                         } else {
-                            Text("Проверить", color = TelegramBlue)
+                            Text("Проверить", color = TextPrimary)
                         }
                     }
-                    Button(
+                    ElevatedPrimaryButton(
                         onClick = {
                             onSaveTelegramConfig(botToken, channelId, autoPublish, includeTags, includeCode)
                         },
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("telegram_save_button"),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = TelegramBlue,
-                            contentColor = ObsidianBg
-                        )
+                            .testTag("telegram_save_button")
                     ) {
-                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.Save,
+                            contentDescription = null,
+                            tint = ObsidianBg,
+                            ringColor = ObsidianBg.copy(alpha = 0.38f),
+                            ringSize = 22.dp,
+                            iconSize = 13.dp
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Сохранить")
                     }
@@ -672,143 +796,153 @@ fun TelegramAndSettingsScreen(
 
         // Push reminders & quiet hours card
         item(key = "reminders_card") {
-            TechCard(
-                modifier = Modifier.fillMaxWidth(),
-                borderColor = AmberAccent.copy(alpha = 0.4f)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Column {
+                Text(
+                    text = "Напоминания и контроль",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CyanAccent,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+                )
+                TechCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    borderColor = BorderSubtle
                 ) {
-                    Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = AmberAccent)
-                    Text(
-                        text = "Настойчивые пуш-напоминания",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = AmberAccent
-                    )
-                }
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = CoralRedAccent.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, CoralRedAccent.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.NotificationsActive,
+                            contentDescription = null,
+                            tint = CyanAccent,
+                            ringSize = 32.dp,
+                            iconSize = 17.dp
+                        )
+                        Text(
+                            text = "Пуш-напоминания",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                    }
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ObsidianBg,
+                            border = BorderStroke(0.5.dp, BorderSubtle),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = "Нужно разрешение на показ уведомлений",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = CoralRedAccent,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Button(
-                                onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                                colors = ButtonDefaults.buttonColors(containerColor = CoralRedAccent),
-                                modifier = Modifier.testTag("request_notification_permission_button")
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Разрешить")
+                                Text(
+                                    text = "Нужно разрешение на показ уведомлений",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                ElevatedPrimaryButton(
+                                    onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                    modifier = Modifier.testTag("request_notification_permission_button")
+                                ) {
+                                    Text("Разрешить")
+                                }
                             }
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(10.dp))
-                SettingsToggleRow(
-                    title = "Включить фоновые напоминания",
-                    subtitle = "Напоминать о непонятых вопросах несколько раз в день",
-                    checked = remindersEnabled,
-                    onCheckedChange = { remindersEnabled = it },
-                    accent = AmberAccent
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Частота: ${remindersPerDay.roundToInt()} раз(а) в день (~каждые ${intervalMinutes / 60} ч. ${intervalMinutes % 60} мин.)",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = TextPrimary
-                )
-                Slider(
-                    value = remindersPerDay,
-                    onValueChange = { remindersPerDay = it },
-                    valueRange = 2f..8f,
-                    steps = 5,
-                    enabled = remindersEnabled,
-                    colors = SliderDefaults.colors(
-                        thumbColor = AmberAccent,
-                        activeTrackColor = AmberAccent
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SettingsToggleRow(
+                        title = "Фоновые напоминания",
+                        subtitle = "Напоминать о непонятых вопросах несколько раз в день",
+                        checked = remindersEnabled,
+                        onCheckedChange = { remindersEnabled = it },
+                        accent = CyanAccent
                     )
-                )
 
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Тихие часы (пуши не приходят)",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = TextSecondary
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    HourStepper(
-                        label = "Начало",
-                        hour = quietStart,
-                        onChange = { quietStart = (it + 24) % 24 },
-                        modifier = Modifier.weight(1f)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Частота: ${remindersPerDay.roundToInt()} раз(а) в день (~каждые ${intervalMinutes / 60} ч. ${intervalMinutes % 60} мин.)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary
                     )
-                    HourStepper(
-                        label = "Конец",
-                        hour = quietEnd,
-                        onChange = { quietEnd = (it + 24) % 24 },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
-                                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                onSendTestPush()
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("send_test_push_button"),
-                        border = BorderStroke(1.dp, AmberAccent)
-                    ) {
-                        Text("Тест пуша", color = AmberAccent)
-                    }
-                    Button(
-                        onClick = {
-                            onSaveReminderSettings(
-                                remindersEnabled,
-                                remindersPerDay.roundToInt(),
-                                quietStart,
-                                quietEnd
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("save_reminders_button"),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AmberAccent,
-                            contentColor = ObsidianBg
+                    Slider(
+                        value = remindersPerDay,
+                        onValueChange = { remindersPerDay = it },
+                        valueRange = 2f..8f,
+                        steps = 5,
+                        enabled = remindersEnabled,
+                        colors = SliderDefaults.colors(
+                            thumbColor = TextPrimary,
+                            activeTrackColor = CyanAccent
                         )
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Тихие часы",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Применить")
+                        HourStepper(
+                            label = "Начало",
+                            hour = quietStart,
+                            onChange = { quietStart = (it + 24) % 24 },
+                            modifier = Modifier.weight(1f)
+                        )
+                        HourStepper(
+                            label = "Конец",
+                            hour = quietEnd,
+                            onChange = { quietEnd = (it + 24) % 24 },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
+                                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    onSendTestPush()
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("send_test_push_button"),
+                            border = BorderStroke(0.5.dp, BorderSubtle)
+                        ) {
+                            Text("Тест пуша", color = TextPrimary)
+                        }
+                        ElevatedPrimaryButton(
+                            onClick = {
+                                onSaveReminderSettings(
+                                    remindersEnabled,
+                                    remindersPerDay.roundToInt(),
+                                    quietStart,
+                                    quietEnd
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("save_reminders_button")
+                        ) {
+                            Text("Применить")
+                        }
                     }
                 }
             }
@@ -818,22 +952,28 @@ fun TelegramAndSettingsScreen(
         item(key = "explanation_gate_card") {
             TechCard(
                 modifier = Modifier.fillMaxWidth(),
-                borderColor = EmeraldAccent.copy(alpha = 0.35f)
+                borderColor = BorderSubtle
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = EmeraldAccent)
+                    OutlinedIconRing(
+                        imageVector = Icons.Outlined.Shield,
+                        contentDescription = null,
+                        tint = CyanAccent,
+                        ringSize = 32.dp,
+                        iconSize = 17.dp
+                    )
                     Text(
                         text = "Порог закрытия вопроса",
                         style = MaterialTheme.typography.titleMedium,
-                        color = EmeraldAccent
+                        color = TextPrimary
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Минимум символов в объяснении для разблокировки закрытия: ${minLength.roundToInt()} симв.",
+                    text = "Минимум символов в объяснении: ${minLength.roundToInt()} симв.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -843,16 +983,12 @@ fun TelegramAndSettingsScreen(
                     valueRange = 40f..300f,
                     steps = 12,
                     colors = SliderDefaults.colors(
-                        thumbColor = EmeraldAccent,
-                        activeTrackColor = EmeraldAccent
+                        thumbColor = TextPrimary,
+                        activeTrackColor = CyanAccent
                     )
                 )
-                Button(
+                ElevatedPrimaryButton(
                     onClick = { onSaveMinExplanationLength(minLength.roundToInt()) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = EmeraldAccent,
-                        contentColor = ObsidianBg
-                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Сохранить порог (${minLength.roundToInt()} симв.)")
@@ -862,40 +998,51 @@ fun TelegramAndSettingsScreen(
 
         // Sync queue & history
         item(key = "sync_queue_header") {
-            TechCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Журнал и очередь Telegram",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = if (pendingCount > 0) {
-                                "Ожидают отправки: $pendingCount"
-                            } else {
-                                "Все посты синхронизированы"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (pendingCount > 0) AmberAccent else EmeraldAccent
-                        )
-                    }
-                    Button(
-                        onClick = onSyncPending,
-                        enabled = !isTelegramBusy,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = CyanAccent,
-                            contentColor = ObsidianBg
-                        ),
-                        modifier = Modifier.testTag("sync_telegram_queue_button")
+            Column {
+                Text(
+                    text = "Журнал Telegram",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CyanAccent,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+                )
+                TechCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Синхр.")
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Очередь публикаций",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = if (pendingCount > 0) {
+                                    "Ожидают отправки: $pendingCount"
+                                } else {
+                                    "Все посты синхронизированы"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (pendingCount > 0) CyanAccent else TextSecondary
+                            )
+                        }
+                        ElevatedPrimaryButton(
+                            onClick = onSyncPending,
+                            enabled = !isTelegramBusy,
+                            modifier = Modifier.testTag("sync_telegram_queue_button")
+                        ) {
+                            OutlinedIconRing(
+                                imageVector = Icons.Outlined.CloudSync,
+                                contentDescription = null,
+                                tint = ObsidianBg,
+                                ringColor = ObsidianBg.copy(alpha = 0.38f),
+                                ringSize = 22.dp,
+                                iconSize = 13.dp
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Синхр.")
+                        }
                     }
                 }
             }
@@ -905,22 +1052,22 @@ fun TelegramAndSettingsScreen(
             item(key = "empty_logs") {
                 TechCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "История публикаций пока пуста. Когда вы закроете непонятый вопрос с публикацией в Telegram или отправите конспект, запись появится здесь.",
+                        text = "История публикаций пока пуста.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
+                        color = TextMuted
                     )
                 }
             }
         } else {
             items(syncLogs, key = { it.id }) { log ->
                 val statusColor = when (log.status) {
-                    SyncStatus.SENT -> EmeraldAccent
-                    SyncStatus.PENDING -> AmberAccent
+                    SyncStatus.SENT -> CyanAccent
+                    SyncStatus.PENDING -> TextSecondary
                     SyncStatus.FAILED -> CoralRedAccent
                 }
                 TechCard(
                     modifier = Modifier.fillMaxWidth(),
-                    borderColor = statusColor.copy(alpha = 0.35f)
+                    borderColor = BorderSubtle
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -928,14 +1075,14 @@ fun TelegramAndSettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = statusColor.copy(alpha = 0.16f)
+                            shape = RoundedCornerShape(6.dp),
+                            color = ObsidianBg
                         ) {
                             Text(
                                 text = log.status.displayName,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = statusColor,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
                         Row {
@@ -944,18 +1091,22 @@ fun TelegramAndSettingsScreen(
                                     onClick = { onRetryLog(log) },
                                     enabled = !isTelegramBusy
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Replay,
+                                    OutlinedIconRing(
+                                        imageVector = Icons.Outlined.Replay,
                                         contentDescription = "Повторить отправку",
-                                        tint = CyanAccent
+                                        tint = CyanAccent,
+                                        ringSize = 30.dp,
+                                        iconSize = 16.dp
                                     )
                                 }
                             }
                             IconButton(onClick = { onDeleteLog(log) }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Delete,
+                                OutlinedIconRing(
+                                    imageVector = Icons.Outlined.Delete,
                                     contentDescription = "Удалить из журнала",
-                                    tint = TextMuted
+                                    tint = TextMuted,
+                                    ringSize = 30.dp,
+                                    iconSize = 16.dp
                                 )
                             }
                         }
@@ -980,7 +1131,7 @@ fun TelegramAndSettingsScreen(
                         Text(
                             text = "Telegram Message ID: #${log.telegramMessageId}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = IndigoAccent
+                            color = TextMuted
                         )
                     }
                 }
@@ -1029,22 +1180,28 @@ private fun HourStepper(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = SurfaceCard,
-        border = BorderStroke(1.dp, BorderSubtle)
+        shape = RoundedCornerShape(10.dp),
+        color = ObsidianBg,
+        border = BorderStroke(0.5.dp, BorderSubtle)
     ) {
         Column(
             modifier = Modifier.padding(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 IconButton(onClick = { onChange(hour - 1) }) {
-                    Icon(Icons.Rounded.Remove, contentDescription = "Уменьшить час", tint = TextPrimary)
+                    OutlinedIconRing(
+                        imageVector = Icons.Outlined.Remove,
+                        contentDescription = "Уменьшить час",
+                        tint = TextPrimary,
+                        ringSize = 30.dp,
+                        iconSize = 16.dp
+                    )
                 }
                 Text(
                     text = String.format("%02d:00", hour),
@@ -1052,7 +1209,13 @@ private fun HourStepper(
                     color = CyanAccent
                 )
                 IconButton(onClick = { onChange(hour + 1) }) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Увеличить час", tint = TextPrimary)
+                    OutlinedIconRing(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = "Увеличить час",
+                        tint = TextPrimary,
+                        ringSize = 30.dp,
+                        iconSize = 16.dp
+                    )
                 }
             }
         }
