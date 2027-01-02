@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -140,7 +141,7 @@ fun GapsAndStatsScreen(
                 color = TextPrimary
             )
             Column {
-                Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Пробелы (${openGaps.size})" to 0, "Статистика" to 1).forEach { (label, idx) ->
                         val selected = mode == idx
                         val tabColor by animateColorAsState(
@@ -149,15 +150,19 @@ fun GapsAndStatsScreen(
                             label = "gaps_tab_color"
                         )
                         val indicatorW by animateDpAsState(
-                            targetValue = if (selected) 28.dp else 0.dp,
+                            targetValue = if (selected) 36.dp else 0.dp,
                             animationSpec = tween(220, easing = FastOutSlowInEasing),
                             label = "gaps_tab_indicator"
                         )
                         Column(
                             modifier = Modifier
+                                .heightIn(min = 50.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { mode = idx }
+                                .padding(horizontal = 12.dp)
                                 .testTag(if (idx == 0) "mode_gaps_tab" else "mode_stats_tab"),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Bottom
                         ) {
                             Text(
                                 text = label,
@@ -165,11 +170,11 @@ fun GapsAndStatsScreen(
                                     fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
                                 ),
                                 color = tabColor,
-                                modifier = Modifier.padding(bottom = 8.dp)
+                                modifier = Modifier.padding(top = 10.dp, bottom = 10.dp)
                             )
                             Box(
                                 modifier = Modifier
-                                    .height(2.dp)
+                                    .height(2.5.dp)
                                     .width(indicatorW)
                                     .clip(RoundedCornerShape(1.dp))
                                     .background(WhiteAccent)
@@ -198,25 +203,53 @@ fun GapsAndStatsScreen(
             ) {
                 if (currentMode == 0) {
             item(key = "gap_filter_row") {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text(
-                        text = "Активные · ${openGaps.size}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (!showResolved) CyanAccent else TextMuted,
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (!showResolved) CyanAccent.copy(alpha = 0.14f) else SurfaceCard,
+                        border = BorderStroke(
+                            0.75.dp,
+                            if (!showResolved) CyanAccent.copy(alpha = 0.55f) else DividerHairline
+                        ),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable { showResolved = false }
-                            .padding(vertical = 6.dp, horizontal = 2.dp)
-                    )
-                    Text(
-                        text = "Разобранные · ${resolvedGaps.size}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (showResolved) TextPrimary else TextMuted,
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Активные · ${openGaps.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (!showResolved) CyanAccent else TextMuted
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (showResolved) WhiteAccent.copy(alpha = 0.12f) else SurfaceCard,
+                        border = BorderStroke(
+                            0.75.dp,
+                            if (showResolved) WhiteAccent.copy(alpha = 0.45f) else DividerHairline
+                        ),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable { showResolved = true }
-                            .padding(vertical = 6.dp, horizontal = 2.dp)
-                    )
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Разобранные · ${resolvedGaps.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (showResolved) TextPrimary else TextMuted
+                            )
+                        }
+                    }
                 }
             }
 

@@ -383,7 +383,7 @@ class NodeMindViewModel(
                 is TelegramConnectionResult.Success ->
                     emitMessage("Подключено: ${result.botUsername} → ${result.chatTitle}")
                 is TelegramConnectionResult.Error ->
-                    emitMessage(result.message)
+                    emitMessage(result.title)
             }
         }
     }
@@ -460,7 +460,7 @@ class NodeMindViewModel(
         }
     }
 
-    // Google Drive Sync for Sources
+    // Google Drive Sync for Sources (OAuth API + Zero-Setup Local APK SAF & Share-to-Drive)
     fun syncSourcesWithGoogleDrive(accessToken: String, scopeTopicId: Long? = null) {
         viewModelScope.launch {
             _isDriveSyncing.value = true
@@ -468,6 +468,33 @@ class NodeMindViewModel(
             _lastDriveOutcome.value = outcome
             _isDriveSyncing.value = false
             emitMessage(outcome.message)
+        }
+    }
+
+    fun exportDriveBackupToUri(destinationUri: Uri) {
+        viewModelScope.launch {
+            _isDriveSyncing.value = true
+            val outcome = driveRepo.exportBackupToUri(destinationUri)
+            _lastDriveOutcome.value = outcome
+            _isDriveSyncing.value = false
+            emitMessage(outcome.message)
+        }
+    }
+
+    fun importDriveBackupFromUri(sourceUri: Uri) {
+        viewModelScope.launch {
+            _isDriveSyncing.value = true
+            val outcome = driveRepo.importBackupFromUri(sourceUri)
+            _lastDriveOutcome.value = outcome
+            _isDriveSyncing.value = false
+            emitMessage(outcome.message)
+        }
+    }
+
+    fun prepareShareablePdfUris(scopeTopicId: Long? = null, onReady: (List<Uri>) -> Unit) {
+        viewModelScope.launch {
+            val uris = driveRepo.getShareablePdfUris(scopeTopicId)
+            onReady(uris)
         }
     }
 

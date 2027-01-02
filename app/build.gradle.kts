@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Base64
 
 plugins {
   alias(libs.plugins.android.application)
@@ -79,6 +80,26 @@ secrets {
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+
+// Automatically decode debug.keystore from debug.keystore.base64 for local builds when missing.
+val ensureDebugKeystore =
+    tasks.register("ensureDebugKeystore") {
+      val base64File = rootProject.file("debug.keystore.base64")
+      val keystoreFile = rootProject.file("debug.keystore")
+      doLast {
+        if (!keystoreFile.exists() && base64File.exists()) {
+          val decoded = Base64.getMimeDecoder().decode(base64File.readText().trim())
+          keystoreFile.writeBytes(decoded)
+        }
+      }
+    }
+
+tasks
+    .matching {
+      (it.name.contains("Signing", ignoreCase = true) &&
+          it.name.contains("Debug", ignoreCase = true)) || it.name == "preBuild"
+    }
+    .configureEach { dependsOn(ensureDebugKeystore) }
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

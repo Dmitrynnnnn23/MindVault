@@ -37,6 +37,9 @@ interface NodeMindDao {
     @Query("SELECT * FROM knowledge_gaps ORDER BY isResolved ASC, createdAt DESC")
     fun observeAllGaps(): Flow<List<KnowledgeGapEntity>>
 
+    @Query("SELECT * FROM knowledge_gaps ORDER BY isResolved ASC, createdAt DESC")
+    suspend fun getAllGapsOnce(): List<KnowledgeGapEntity>
+
     @Query("SELECT * FROM knowledge_gaps WHERE topicId = :topicId ORDER BY isResolved ASC, createdAt DESC")
     fun observeGapsForTopic(topicId: Long): Flow<List<KnowledgeGapEntity>>
 
@@ -72,6 +75,9 @@ interface NodeMindDao {
     // Code Snippets
     @Query("SELECT * FROM code_snippets ORDER BY createdAt DESC")
     fun observeAllSnippets(): Flow<List<CodeSnippetEntity>>
+
+    @Query("SELECT * FROM code_snippets ORDER BY createdAt DESC")
+    suspend fun getAllSnippetsOnce(): List<CodeSnippetEntity>
 
     @Query("SELECT * FROM code_snippets WHERE topicId = :topicId ORDER BY createdAt DESC")
     fun observeSnippetsForTopic(topicId: Long): Flow<List<CodeSnippetEntity>>
@@ -135,6 +141,9 @@ interface NodeMindDao {
     // Topic Links (Knowledge Graph)
     @Query("SELECT * FROM topic_links ORDER BY createdAt DESC")
     fun observeAllLinks(): Flow<List<TopicLinkEntity>>
+
+    @Query("SELECT * FROM topic_links ORDER BY createdAt DESC")
+    suspend fun getAllLinksOnce(): List<TopicLinkEntity>
 
     @Query("SELECT * FROM topic_links WHERE sourceTopicId = :topicId OR targetTopicId = :topicId ORDER BY createdAt DESC")
     fun observeLinksForTopic(topicId: Long): Flow<List<TopicLinkEntity>>

@@ -6,8 +6,8 @@ import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
-import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Url
 
 @JsonClass(generateAdapter = true)
 data class TelegramApiResponse<T>(
@@ -34,6 +34,13 @@ data class TelegramChat(
 )
 
 @JsonClass(generateAdapter = true)
+data class TelegramChatMember(
+    val status: String = "",
+    @Json(name = "can_post_messages") val canPostMessages: Boolean? = null,
+    @Json(name = "can_send_messages") val canSendMessages: Boolean? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class TelegramMessage(
     @Json(name = "message_id") val messageId: Long,
     val date: Long = 0L
@@ -49,20 +56,27 @@ data class SendMessageRequest(
 
 interface TelegramBotApi {
 
-    @GET("bot{token}/getMe")
+    @GET
     suspend fun getMe(
-        @Path(value = "token", encoded = true) token: String
+        @Url fullUrl: String
     ): Response<TelegramApiResponse<TelegramUser>>
 
-    @GET("bot{token}/getChat")
+    @GET
     suspend fun getChat(
-        @Path(value = "token", encoded = true) token: String,
+        @Url fullUrl: String,
         @Query("chat_id") chatId: String
     ): Response<TelegramApiResponse<TelegramChat>>
 
-    @POST("bot{token}/sendMessage")
+    @GET
+    suspend fun getChatMember(
+        @Url fullUrl: String,
+        @Query("chat_id") chatId: String,
+        @Query("user_id") userId: Long
+    ): Response<TelegramApiResponse<TelegramChatMember>>
+
+    @POST
     suspend fun sendMessage(
-        @Path(value = "token", encoded = true) token: String,
+        @Url fullUrl: String,
         @Body request: SendMessageRequest
     ): Response<TelegramApiResponse<TelegramMessage>>
 }

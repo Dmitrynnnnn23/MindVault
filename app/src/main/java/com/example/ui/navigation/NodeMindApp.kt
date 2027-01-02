@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -193,12 +194,16 @@ fun NodeMindApp(
                         tonalElevation = 0.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                        ) {
                             HorizontalDivider(thickness = 0.5.dp, color = DividerHairline)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(58.dp),
+                                    .height(68.dp),
                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -210,7 +215,7 @@ fun NodeMindApp(
                                         label = "nav_icon_tint"
                                     )
                                     val indicatorWidth by animateDpAsState(
-                                        targetValue = if (selected) 38.dp else 0.dp,
+                                        targetValue = if (selected) 42.dp else 0.dp,
                                         animationSpec = tween(220, easing = FastOutSlowInEasing),
                                         label = "nav_indicator_width"
                                     )
@@ -222,7 +227,7 @@ fun NodeMindApp(
                                             .fillMaxHeight()
                                             .clickable(
                                                 interactionSource = interactionSource,
-                                                indication = ripple(bounded = true, color = CyanAccent.copy(alpha = 0.16f)),
+                                                indication = ripple(bounded = true, color = CyanAccent.copy(alpha = 0.18f)),
                                                 onClick = { navigateTopLevel(dest.route) }
                                             )
                                             .testTag("nav_${dest.route}")
@@ -233,7 +238,7 @@ fun NodeMindApp(
                                                 .align(Alignment.TopCenter)
                                                 .padding(top = 1.dp)
                                                 .width(indicatorWidth)
-                                                .height(2.5.dp)
+                                                .height(3.dp)
                                                 .clip(RoundedCornerShape(50))
                                                 .background(CyanAccent)
                                         )
@@ -241,20 +246,20 @@ fun NodeMindApp(
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.Center)
-                                                .size(28.dp),
+                                                .size(34.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = dest.icon,
                                                 contentDescription = dest.label,
                                                 tint = iconTint,
-                                                modifier = Modifier.size(23.dp)
+                                                modifier = Modifier.size(25.dp)
                                             )
                                             if (dest.route == Routes.GAPS && stats.openGaps > 0) {
                                                 Box(
                                                     modifier = Modifier
                                                         .align(Alignment.TopEnd)
-                                                        .size(6.dp)
+                                                        .size(7.dp)
                                                         .clip(CircleShape)
                                                         .background(CyanAccent)
                                                 )
@@ -450,6 +455,15 @@ fun NodeMindApp(
                                 },
                                 onSyncGoogleDriveWithToken = { token ->
                                     viewModel.syncSourcesWithGoogleDrive(accessToken = token)
+                                },
+                                onExportDriveBackup = { uri ->
+                                    viewModel.exportDriveBackupToUri(uri)
+                                },
+                                onImportDriveBackup = { uri ->
+                                    viewModel.importDriveBackupFromUri(uri)
+                                },
+                                onRequestSharePdfsToDrive = { onReady ->
+                                    viewModel.prepareShareablePdfUris(scopeTopicId = null, onReady = onReady)
                                 },
                                 onDriveAuthError = { err -> viewModel.showMessage(err) },
                                 onSaveTelegramConfig = { token, channel, autoPub, tags, code ->

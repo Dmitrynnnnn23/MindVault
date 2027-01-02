@@ -2,7 +2,9 @@ package com.example.ui.components
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -145,4 +147,43 @@ private fun formatDriveAuthError(e: Throwable): String {
         }
     }
     return "Не удалось подключиться к Google Диску: ${e.localizedMessage ?: "проверьте Google Play Services"}"
+}
+
+/**
+ * Opens Google Drive's native "Save to Drive" upload screen (falling back to the Android Share sheet
+ * if the Drive app is not installed). Works immediately on any locally built APK with zero OAuth/SHA-1 setup.
+ */
+fun launchSavePdfsToGoogleDriveApp(context: Context, pdfUris: List<Uri>): Result<Unit> {
+    if (pdfUris.isEmpty()) {
+        return Result.failure(IllegalStateException("Нет локальных PDF-файлов для отправки на Google Диск"))
+    }
+    return runCatching {
+        val baseIntent = if (pdfUris.size == 1) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, pdfUris.first())
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "application/pdf"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(pdfUris))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+
+        val driveIntent = Intent(baseIntent).apply {
+            setPackage("com.google.android.apps.docs")
+        }
+        val canOpenDriveDirectly = driveIntent.resolveActivity(context.packageManager) != null
+        val finalIntent = if (canOpenDriveDirectly) {
+            driveIntent
+        } else {
+            Intent.createChooser(baseIntent, "Сохранить PDF на Google Диск")
+        }
+        if (context !is Activity) {
+            finalIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(finalIntent)
+    }
 }

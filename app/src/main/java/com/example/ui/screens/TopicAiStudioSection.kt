@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -282,6 +283,7 @@ fun TopicAiStudioSection(
                     Surface(
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 50.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { activeTab = tab }
                             .testTag("ai_tab_${tab.name.lowercase()}"),
@@ -290,7 +292,7 @@ fun TopicAiStudioSection(
                         border = BorderStroke(1.dp, borderColor)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {

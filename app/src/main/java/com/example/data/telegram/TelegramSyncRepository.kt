@@ -14,9 +14,29 @@ import com.squareup.moshi.Types
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+enum class TelegramErrorKind {
+    MISSING_FIELDS,
+    INVALID_TOKEN_FORMAT,
+    BOT_NOT_FOUND,
+    CHANNEL_NOT_FOUND,
+    NO_BOT_RIGHTS,
+    NETWORK_ERROR,
+    UNKNOWN
+}
+
 sealed interface TelegramConnectionResult {
-    data class Success(val botUsername: String, val chatTitle: String) : TelegramConnectionResult
-    data class Error(val message: String) : TelegramConnectionResult
+    data class Success(
+        val botUsername: String,
+        val chatTitle: String,
+        val normalizedChannel: String
+    ) : TelegramConnectionResult
+
+    data class Error(
+        val kind: TelegramErrorKind,
+        val title: String,
+        val message: String,
+        val fixHint: String
+    ) : TelegramConnectionResult
 }
 
 data class TelegramPublishOutcome(
@@ -38,37 +58,187 @@ class TelegramSyncRepository(
     private val moshi: Moshi
 ) {
 
+    companion object {
+        private const val API_ORIGIN = "https://api.telegram.org"
+        private val TOKEN_REGEX = Regex("^\\d{6,15}:[A-Za-z0-9_-]{20,100}$")
+    }
+
+    private fun normalizeToken(raw: String): String {
+        val trimmed = raw.trim().replace("\\s+".toRegex(), "")
+        return if (trimmed.startsWith("bot", ignoreCase = true) && trimmed.contains(":")) {
+            trimmed.substring(3)
+        } else {
+            trimmed
+        }
+    }
+
+    private fun normalizeChannelId(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        // Handle pasted links like https://t.me/nodemind_notes or t.me/nodemind_notes
+        val linkMatch = Regex("^(?:https?://)?(?:www\\.)?(?:t\\.me|telegram\\.me)/([A-Za-z0-9_]{3,})/?$")
+            .matchEntire(trimmed)
+        if (linkMatch != null) {
+            return "@${linkMatch.groupValues[1]}"
+        }
+        // Numeric chat ID (e.g. -1001234567890)
+        if (trimmed.matches(Regex("^-?\\d+$"))) {
+            return trimmed
+        }
+        // Public channel username without leading @
+        return if (trimmed.startsWith("@")) trimmed else "@$trimmed"
+    }
+
+    private fun botEndpoint(token: String, method: String): String =
+        "$API_ORIGIN/bot$token/$method"
+
+    private fun sanitizeSensitiveText(text: String, token: String): String {
+        var result = text
+        if (token.isNotBlank()) {
+            result = result.replace(token, "***")
+        }
+        return result.replace(Regex("bot\\d{6,15}:[A-Za-z0-9_-]+"), "bot***")
+    }
+
     suspend fun testConnection(botToken: String, channelId: String): TelegramConnectionResult =
         withContext(Dispatchers.IO) {
-            val cleanToken = botToken.trim()
-            val cleanChannel = channelId.trim()
+            val cleanToken = normalizeToken(botToken)
+            val cleanChannel = normalizeChannelId(channelId)
+
             if (cleanToken.isBlank() || cleanChannel.isBlank()) {
                 return@withContext TelegramConnectionResult.Error(
-                    "Укажите Bot Token и ID/@username канала"
+                    kind = TelegramErrorKind.MISSING_FIELDS,
+                    title = "Не заполнены поля",
+                    message = "Укажите Bot Token и ID или @username канала.",
+                    fixHint = "Скопируйте токен у @BotFather и введите @username канала (или ID вида -100...)."
                 )
             }
+
+            if (!TOKEN_REGEX.matches(cleanToken)) {
+                return@withContext TelegramConnectionResult.Error(
+                    kind = TelegramErrorKind.INVALID_TOKEN_FORMAT,
+                    title = "Неверный формат токена бота",
+                    message = "Токен должен выглядеть примерно так: 123456789:AAH...",
+                    fixHint = "Откройте @BotFather → /mybots → выберите бота → API Token и скопируйте токен целиком без пробелов."
+                )
+            }
+
             try {
-                val meResp = api.getMe(cleanToken)
+                // Step 1: Verify bot exists via getMe
+                val meResp = api.getMe(botEndpoint(cleanToken, "getMe"))
                 val meBody = meResp.body()
                 if (!meResp.isSuccessful || meBody == null || !meBody.ok || meBody.result == null) {
-                    val err = parseErrorMessage(meResp.errorBody()?.string(), meBody?.description)
-                    return@withContext TelegramConnectionResult.Error("Ошибка токена бота: $err")
+                    val rawErr = parseErrorMessage(meResp.errorBody()?.string(), meBody?.description)
+                    return@withContext TelegramConnectionResult.Error(
+                        kind = TelegramErrorKind.BOT_NOT_FOUND,
+                        title = "Бот не существует или токен неверный",
+                        message = "Telegram отклонил токен (${meResp.code()}: $rawErr).",
+                        fixHint = "Проверьте токен в @BotFather (/mybots → API Token). Если токен перевыпускали — вставьте новый."
+                    )
                 }
 
-                val chatResp = api.getChat(cleanToken, cleanChannel)
+                val botUser = meBody.result
+                val botName = botUser.username?.let { "@$it" } ?: botUser.firstName
+
+                // Step 2: Verify channel exists and is visible to the bot via getChat
+                val chatResp = api.getChat(botEndpoint(cleanToken, "getChat"), cleanChannel)
                 val chatBody = chatResp.body()
                 if (!chatResp.isSuccessful || chatBody == null || !chatBody.ok || chatBody.result == null) {
-                    val err = parseErrorMessage(chatResp.errorBody()?.string(), chatBody?.description)
-                    return@withContext TelegramConnectionResult.Error("Канал недоступен боту: $err")
+                    val rawErr = parseErrorMessage(chatResp.errorBody()?.string(), chatBody?.description)
+                    val lower = rawErr.lowercase()
+                    val isRightsIssue = chatResp.code() == 403 ||
+                        lower.contains("kicked") ||
+                        lower.contains("forbidden") ||
+                        lower.contains("not a member")
+
+                    return@withContext if (isRightsIssue) {
+                        TelegramConnectionResult.Error(
+                            kind = TelegramErrorKind.NO_BOT_RIGHTS,
+                            title = "У бота $botName нет доступа к каналу",
+                            message = "Бот найден, но Telegram запретил доступ к каналу $cleanChannel.",
+                            fixHint = "Добавьте бота $botName в администраторы канала $cleanChannel и включите право «Публикация сообщений»."
+                        )
+                    } else {
+                        TelegramConnectionResult.Error(
+                            kind = TelegramErrorKind.CHANNEL_NOT_FOUND,
+                            title = "Канал $cleanChannel не найден",
+                            message = "Бот $botName работает, но канал не существует или скрыт ($rawErr).",
+                            fixHint = "1) Проверьте правильность @username публичного канала.\n2) Если канал приватный — укажите его числовой ID (начинается с -100...) и сначала добавьте $botName администратором канала."
+                        )
+                    }
                 }
 
-                val botName = meBody.result.username?.let { "@$it" } ?: meBody.result.firstName
-                val chatTitle = chatBody.result.title
-                    ?: chatBody.result.username?.let { "@$it" }
+                val chat = chatBody.result
+                val chatTitle = chat.title
+                    ?: chat.username?.let { "@$it" }
                     ?: cleanChannel
-                TelegramConnectionResult.Success(botUsername = botName, chatTitle = chatTitle)
+
+                // Step 3: Verify bot has administrator & posting permissions via getChatMember
+                val memberResp = api.getChatMember(
+                    fullUrl = botEndpoint(cleanToken, "getChatMember"),
+                    chatId = cleanChannel,
+                    userId = botUser.id
+                )
+                val memberBody = memberResp.body()
+                if (!memberResp.isSuccessful || memberBody == null || !memberBody.ok || memberBody.result == null) {
+                    val rawErr = parseErrorMessage(memberResp.errorBody()?.string(), memberBody?.description)
+                    return@withContext TelegramConnectionResult.Error(
+                        kind = TelegramErrorKind.NO_BOT_RIGHTS,
+                        title = "У бота нет прав в канале «$chatTitle»",
+                        message = "Бот $botName и канал «$chatTitle» найдены, но бот не добавлен администратором ($rawErr).",
+                        fixHint = "Откройте «$chatTitle» в Telegram → Управление каналом → Администраторы → Добавить администратора → выберите $botName и включите «Публикация сообщений»."
+                    )
+                }
+
+                val member = memberBody.result
+                val status = member.status.lowercase()
+                val isChannel = chat.type.equals("channel", ignoreCase = true)
+
+                val hasRights = when {
+                    status == "creator" -> true
+                    status == "administrator" -> {
+                        if (isChannel) {
+                            member.canPostMessages != false
+                        } else {
+                            member.canSendMessages != false
+                        }
+                    }
+                    !isChannel && status == "member" -> true
+                    else -> false
+                }
+
+                if (!hasRights) {
+                    val detail = when {
+                        status == "left" || status == "kicked" ->
+                            "Бот $botName не состоит в канале «$chatTitle»."
+                        status == "administrator" && isChannel && member.canPostMessages == false ->
+                            "Бот $botName добавлен администратором «$chatTitle», но право «Публикация сообщений» выключено."
+                        status == "member" && isChannel ->
+                            "Бот $botName обычный подписчик канала «$chatTitle», а для публикации нужны права администратора."
+                        else ->
+                            "Статус бота в «$chatTitle»: $status — недостаточно прав для отправки сообщений."
+                    }
+                    return@withContext TelegramConnectionResult.Error(
+                        kind = TelegramErrorKind.NO_BOT_RIGHTS,
+                        title = "У бота нет прав публикации в «$chatTitle»",
+                        message = detail,
+                        fixHint = "Откройте «$chatTitle» в Telegram → Настройки канала → Администраторы → выберите $botName → включите «Публикация сообщений» и сохраните."
+                    )
+                }
+
+                TelegramConnectionResult.Success(
+                    botUsername = botName,
+                    chatTitle = chatTitle,
+                    normalizedChannel = cleanChannel
+                )
             } catch (e: Exception) {
-                TelegramConnectionResult.Error("Сетевая ошибка: ${e.localizedMessage ?: "нет подключения"}")
+                val safeMsg = sanitizeSensitiveText(e.localizedMessage ?: "нет подключения к api.telegram.org", cleanToken)
+                TelegramConnectionResult.Error(
+                    kind = TelegramErrorKind.NETWORK_ERROR,
+                    title = "Не удалось связаться с Telegram",
+                    message = "Сетевая ошибка: $safeMsg",
+                    fixHint = "Проверьте интернет-соединение на телефоне. Если Telegram API ограничен провайдером, включите VPN."
+                )
             }
         }
 
@@ -221,7 +391,9 @@ class TelegramSyncRepository(
         log: TelegramSyncLogEntity,
         settings: UserSettings
     ): TelegramPublishOutcome {
-        if (!settings.isTelegramConfigured) {
+        val cleanToken = normalizeToken(settings.botToken)
+        val cleanChannel = normalizeChannelId(settings.channelId)
+        if (cleanToken.isBlank() || cleanChannel.isBlank()) {
             val msg = "Telegram не настроен: пост сохранён в очереди синхронизации"
             dao.updateTelegramSyncLog(
                 log.copy(
@@ -233,9 +405,9 @@ class TelegramSyncRepository(
         }
         return try {
             val response = api.sendMessage(
-                token = settings.botToken.trim(),
+                fullUrl = botEndpoint(cleanToken, "sendMessage"),
                 request = SendMessageRequest(
-                    chatId = settings.channelId.trim(),
+                    chatId = cleanChannel,
                     text = log.formattedPayload,
                     parseMode = "HTML"
                 )
@@ -262,17 +434,18 @@ class TelegramSyncRepository(
                     telegramMessageId = msgId
                 )
             } else {
-                val err = parseErrorMessage(response.errorBody()?.string(), body?.description)
+                val rawErr = parseErrorMessage(response.errorBody()?.string(), body?.description)
+                val friendlyErr = formatPublishError(response.code(), rawErr, cleanChannel)
                 dao.updateTelegramSyncLog(
                     log.copy(
                         status = SyncStatus.FAILED,
-                        errorMessage = err
+                        errorMessage = friendlyErr
                     )
                 )
-                TelegramPublishOutcome(succeeded = false, message = "Telegram API: $err")
+                TelegramPublishOutcome(succeeded = false, message = friendlyErr)
             }
         } catch (e: Exception) {
-            val err = e.localizedMessage ?: "Нет подключения к сети"
+            val err = sanitizeSensitiveText(e.localizedMessage ?: "Нет подключения к сети", cleanToken)
             dao.updateTelegramSyncLog(
                 log.copy(
                     status = SyncStatus.FAILED,
@@ -280,6 +453,21 @@ class TelegramSyncRepository(
                 )
             )
             TelegramPublishOutcome(succeeded = false, message = "Ошибка отправки (сохранено в очередь): $err")
+        }
+    }
+
+    private fun formatPublishError(httpCode: Int, rawErr: String, channel: String): String {
+        val lower = rawErr.lowercase()
+        return when {
+            httpCode == 401 || httpCode == 404 || lower.contains("unauthorized") ->
+                "Бот не найден или неверный токен. Проверьте Bot Token в настройках Telegram."
+            lower.contains("chat not found") ->
+                "Канал $channel не существует или бот не добавлен в него. Проверьте @username / ID канала."
+            httpCode == 403 || lower.contains("not enough rights") ||
+                lower.contains("have no rights") || lower.contains("not a member") ||
+                lower.contains("need administrator rights") || lower.contains("kicked") ->
+                "У бота нет прав публикации в канале $channel. Добавьте бота администратором с правом «Публикация сообщений»."
+            else -> "Ошибка Telegram ($httpCode): $rawErr"
         }
     }
 

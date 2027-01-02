@@ -245,6 +245,7 @@ fun StoicMusicHost(
                         AndroidView(
                             factory = { ctx ->
                                 WebView(ctx).apply {
+                                    tag = track.videoId
                                     this.settings.javaScriptEnabled = true
                                     this.settings.domStorageEnabled = true
                                     this.settings.mediaPlaybackRequiresUserGesture = false

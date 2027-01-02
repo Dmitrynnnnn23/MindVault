@@ -2,10 +2,17 @@ package com.example.data.drive
 
 import android.content.Context
 import android.graphics.pdf.PdfRenderer
+import android.net.Uri
 import android.os.ParcelFileDescriptor
+import androidx.core.content.FileProvider
+import com.example.data.local.CodeSnippetEntity
+import com.example.data.local.KnowledgeGapEntity
 import com.example.data.local.MaterialKind
 import com.example.data.local.NodeMindDao
+import com.example.data.local.TopicEntity
+import com.example.data.local.TopicLinkEntity
 import com.example.data.local.TopicMaterialEntity
+import com.example.data.local.TopicType
 import com.example.data.preferences.SettingsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -290,6 +297,342 @@ class GoogleDriveSyncRepository(
         val clean = title.trim().replace(Regex("[/\\\\:*?\"<>|]"), "_").take(80)
         val base = clean.ifBlank { fallback }
         return if (base.endsWith(".pdf", ignoreCase = true)) base else "$base.pdf"
+    }
+
+    /**
+     * Zero-setup Google Drive export via Android Storage Access Framework (SAF).
+     * Works immediately on any locally built APK without SHA-1 or OAuth setup.
+     */
+    suspend fun exportBackupToUri(destinationUri: Uri): DriveSyncOutcome = withContext(Dispatchers.IO) {
+        try {
+            val topics = dao.getAllTopicsOnce()
+            val gaps = dao.getAllGapsOnce()
+            val snippets = dao.getAllSnippetsOnce()
+            val materials = dao.getAllMaterialsOnce()
+            val links = dao.getAllLinksOnce()
+            val now = System.currentTimeMillis()
+
+            val topicsArr = JSONArray()
+            for (t in topics) {
+                topicsArr.put(
+                    JSONObject().apply {
+                        put("id", t.id)
+                        put("title", t.title)
+                        put("type", t.type.name)
+                        put("difficulty", t.difficulty)
+                        put("whatLearned", t.whatLearned)
+                        put("whatUnderstood", t.whatUnderstood)
+                        put("thoughts", t.thoughts)
+                        put("createdAt", t.createdAt)
+                        put("updatedAt", t.updatedAt)
+                    }
+                )
+            }
+
+            val gapsArr = JSONArray()
+            for (g in gaps) {
+                gapsArr.put(
+                    JSONObject().apply {
+                        put("topicId", g.topicId)
+                        put("question", g.question)
+                        put("explanation", g.explanation)
+                        put("isResolved", g.isResolved)
+                        put("createdAt", g.createdAt)
+                        put("resolvedAt", g.resolvedAt ?: JSONObject.NULL)
+                        put("reviewedCount", g.reviewedCount)
+                        put("remindedCount", g.remindedCount)
+                    }
+                )
+            }
+
+            val snippetsArr = JSONArray()
+            for (s in snippets) {
+                snippetsArr.put(
+                    JSONObject().apply {
+                        put("topicId", s.topicId)
+                        put("title", s.title)
+                        put("language", s.language)
+                        put("code", s.code)
+                        put("notes", s.notes)
+                        put("createdAt", s.createdAt)
+                    }
+                )
+            }
+
+            val materialsArr = JSONArray()
+            for (m in materials) {
+                materialsArr.put(
+                    JSONObject().apply {
+                        put("topicId", m.topicId)
+                        put("title", m.title)
+                        put("description", m.description)
+                        put("kind", m.kind.name)
+                        put("uriOrUrl", if (m.kind == MaterialKind.LINK) m.uriOrUrl else "")
+                        put("pageCount", m.pageCount)
+                    }
+                )
+            }
+
+            val linksArr = JSONArray()
+            for (l in links) {
+                linksArr.put(
+                    JSONObject().apply {
+                        put("sourceTopicId", l.sourceTopicId)
+                        put("targetTopicId", l.targetTopicId)
+                        put("relationLabel", l.relationLabel)
+                    }
+                )
+            }
+
+            val payload = JSONObject().apply {
+                put("app", "NodeMind")
+                put("formatVersion", 2)
+                put("exportedAt", now)
+                put("topics", topicsArr)
+                put("gaps", gapsArr)
+                put("snippets", snippetsArr)
+                put("sources", materialsArr)
+                put("links", linksArr)
+            }.toString(2)
+
+            val outputStream = context.contentResolver.openOutputStream(destinationUri, "wt")
+                ?: context.contentResolver.openOutputStream(destinationUri)
+                ?: return@withContext DriveSyncOutcome(
+                    succeeded = false,
+                    message = "Не удалось открыть файл для записи на Google Диск"
+                )
+
+            outputStream.use { out ->
+                out.write(payload.toByteArray(Charsets.UTF_8))
+                out.flush()
+            }
+
+            settingsRepository.saveDriveSyncState(connected = true, syncedAt = now)
+            DriveSyncOutcome(
+                succeeded = true,
+                uploadedCount = topics.size,
+                message = "Сохранено на Google Диск: тем — ${topics.size}, пробелов — ${gaps.size}, ссылок — ${materials.count { it.kind == MaterialKind.LINK }}"
+            )
+        } catch (e: Exception) {
+            DriveSyncOutcome(
+                succeeded = false,
+                message = "Не удалось сохранить резервную копию: ${e.localizedMessage ?: "ошибка записи"}"
+            )
+        }
+    }
+
+    /**
+     * Zero-setup Google Drive restore via Android Storage Access Framework (SAF).
+     * Safely merges topics, notes, gaps, snippets, source links, and graph edges.
+     */
+    suspend fun importBackupFromUri(sourceUri: Uri): DriveSyncOutcome = withContext(Dispatchers.IO) {
+        try {
+            val rawText = context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                input.bufferedReader(Charsets.UTF_8).readText()
+            } ?: return@withContext DriveSyncOutcome(
+                succeeded = false,
+                message = "Не удалось прочитать выбранный файл"
+            )
+
+            val root = JSONObject(rawText)
+            val existingTopics = dao.getAllTopicsOnce()
+            val existingByTitle = existingTopics.associateBy { it.title.trim().lowercase() }.toMutableMap()
+            val oldToNewTopicId = mutableMapOf<Long, Long>()
+
+            var addedTopics = 0
+            var updatedTopics = 0
+            val topicsArr = root.optJSONArray("topics") ?: JSONArray()
+            for (i in 0 until topicsArr.length()) {
+                val obj = topicsArr.optJSONObject(i) ?: continue
+                val oldId = obj.optLong("id", -1L)
+                val title = obj.optString("title", "").trim()
+                if (title.isBlank()) continue
+                val type = runCatching { TopicType.valueOf(obj.optString("type")) }
+                    .getOrDefault(TopicType.PROGRAMMING_ALGORITHMS)
+                val difficulty = obj.optInt("difficulty", 3).coerceIn(1, 5)
+                val learned = obj.optString("whatLearned", "")
+                val understood = obj.optString("whatUnderstood", "")
+                val thoughts = obj.optString("thoughts", "")
+                val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                val updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
+
+                val key = title.lowercase()
+                val existing = existingByTitle[key]
+                val targetId = if (existing != null) {
+                    if (updatedAt > existing.updatedAt) {
+                        val merged = existing.copy(
+                            type = type,
+                            difficulty = difficulty,
+                            whatLearned = learned.ifBlank { existing.whatLearned },
+                            whatUnderstood = understood.ifBlank { existing.whatUnderstood },
+                            thoughts = thoughts.ifBlank { existing.thoughts },
+                            updatedAt = updatedAt
+                        )
+                        dao.updateTopic(merged)
+                        existingByTitle[key] = merged
+                        updatedTopics++
+                    }
+                    existing.id
+                } else {
+                    val created = TopicEntity(
+                        title = title,
+                        type = type,
+                        difficulty = difficulty,
+                        whatLearned = learned,
+                        whatUnderstood = understood,
+                        thoughts = thoughts,
+                        createdAt = createdAt,
+                        updatedAt = updatedAt
+                    )
+                    val newId = dao.insertTopic(created)
+                    existingByTitle[key] = created.copy(id = newId)
+                    addedTopics++
+                    newId
+                }
+                if (oldId > 0L) oldToNewTopicId[oldId] = targetId
+            }
+
+            // Merge gaps
+            val existingGaps = dao.getAllGapsOnce()
+            val gapKeys = existingGaps.map { "${it.topicId}::${it.question.trim().lowercase()}" }.toMutableSet()
+            var addedGaps = 0
+            val gapsArr = root.optJSONArray("gaps") ?: JSONArray()
+            for (i in 0 until gapsArr.length()) {
+                val obj = gapsArr.optJSONObject(i) ?: continue
+                val mappedTopicId = oldToNewTopicId[obj.optLong("topicId", -1L)] ?: continue
+                val question = obj.optString("question", "").trim()
+                if (question.isBlank()) continue
+                val key = "$mappedTopicId::${question.lowercase()}"
+                if (key in gapKeys) continue
+                gapKeys.add(key)
+                dao.insertGap(
+                    KnowledgeGapEntity(
+                        topicId = mappedTopicId,
+                        question = question,
+                        explanation = obj.optString("explanation", ""),
+                        isResolved = obj.optBoolean("isResolved", false),
+                        createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+                        resolvedAt = if (obj.isNull("resolvedAt")) null else obj.optLong("resolvedAt"),
+                        reviewedCount = obj.optInt("reviewedCount", 0),
+                        remindedCount = obj.optInt("remindedCount", 0)
+                    )
+                )
+                addedGaps++
+            }
+
+            // Merge code snippets
+            val existingSnippets = dao.getAllSnippetsOnce()
+            val snippetKeys = existingSnippets.map { "${it.topicId}::${it.title.trim().lowercase()}" }.toMutableSet()
+            val snippetsArr = root.optJSONArray("snippets") ?: JSONArray()
+            for (i in 0 until snippetsArr.length()) {
+                val obj = snippetsArr.optJSONObject(i) ?: continue
+                val mappedTopicId = oldToNewTopicId[obj.optLong("topicId", -1L)] ?: continue
+                val title = obj.optString("title", "").trim()
+                val code = obj.optString("code", "")
+                if (title.isBlank() || code.isBlank()) continue
+                val key = "$mappedTopicId::${title.lowercase()}"
+                if (key in snippetKeys) continue
+                snippetKeys.add(key)
+                dao.insertSnippet(
+                    CodeSnippetEntity(
+                        topicId = mappedTopicId,
+                        title = title,
+                        language = obj.optString("language", "Kotlin"),
+                        code = code,
+                        notes = obj.optString("notes", ""),
+                        createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                    )
+                )
+            }
+
+            // Merge link sources
+            val existingMaterials = dao.getAllMaterialsOnce()
+            val linkKeys = existingMaterials
+                .filter { it.kind == MaterialKind.LINK }
+                .map { "${it.topicId}::${it.uriOrUrl.trim().lowercase()}" }
+                .toMutableSet()
+            var addedSources = 0
+            val sourcesArr = root.optJSONArray("sources") ?: JSONArray()
+            for (i in 0 until sourcesArr.length()) {
+                val obj = sourcesArr.optJSONObject(i) ?: continue
+                val kind = runCatching { MaterialKind.valueOf(obj.optString("kind")) }.getOrNull() ?: continue
+                if (kind != MaterialKind.LINK) continue
+                val url = obj.optString("uriOrUrl", "").trim()
+                if (url.isBlank()) continue
+                val mappedTopicId = oldToNewTopicId[obj.optLong("topicId", -1L)]
+                    ?: existingByTitle[obj.optString("topicTitle", "").trim().lowercase()]?.id
+                    ?: continue
+                val key = "$mappedTopicId::${url.lowercase()}"
+                if (key in linkKeys) continue
+                linkKeys.add(key)
+                dao.insertMaterial(
+                    TopicMaterialEntity(
+                        topicId = mappedTopicId,
+                        title = obj.optString("title", url),
+                        description = obj.optString("description", ""),
+                        kind = MaterialKind.LINK,
+                        uriOrUrl = url,
+                        driveSyncedAt = System.currentTimeMillis()
+                    )
+                )
+                addedSources++
+            }
+
+            // Merge knowledge graph links
+            val existingLinks = dao.getAllLinksOnce()
+            val edgeKeys = existingLinks.map { "${it.sourceTopicId}->${it.targetTopicId}" }.toMutableSet()
+            val linksArr = root.optJSONArray("links") ?: JSONArray()
+            for (i in 0 until linksArr.length()) {
+                val obj = linksArr.optJSONObject(i) ?: continue
+                val src = oldToNewTopicId[obj.optLong("sourceTopicId", -1L)] ?: continue
+                val dst = oldToNewTopicId[obj.optLong("targetTopicId", -1L)] ?: continue
+                if (src == dst) continue
+                val key = "$src->$dst"
+                if (key in edgeKeys) continue
+                edgeKeys.add(key)
+                dao.insertLink(
+                    TopicLinkEntity(
+                        sourceTopicId = src,
+                        targetTopicId = dst,
+                        relationLabel = obj.optString("relationLabel", "связано с")
+                    )
+                )
+            }
+
+            val now = System.currentTimeMillis()
+            settingsRepository.saveDriveSyncState(connected = true, syncedAt = now)
+            DriveSyncOutcome(
+                succeeded = true,
+                downloadedCount = addedTopics + updatedTopics + addedSources,
+                message = "Загружено с Google Диска: новых тем — $addedTopics, обновлено — $updatedTopics, пробелов — $addedGaps, ссылок — $addedSources"
+            )
+        } catch (e: Exception) {
+            DriveSyncOutcome(
+                succeeded = false,
+                message = "Не удалось прочитать бэкап: ${e.localizedMessage ?: "неверный формат JSON"}"
+            )
+        }
+    }
+
+    /**
+     * Collects FileProvider content:// URIs for local PDFs so they can be sent directly
+     * into the installed Google Drive app ("Save to Drive") without OAuth/SHA-1 setup.
+     */
+    suspend fun getShareablePdfUris(scopeTopicId: Long? = null): List<Uri> = withContext(Dispatchers.IO) {
+        val materials = if (scopeTopicId != null) {
+            dao.getMaterialsForTopicOnce(scopeTopicId)
+        } else {
+            dao.getAllMaterialsOnce()
+        }
+        val authority = "${context.packageName}.fileprovider"
+        materials
+            .filter { it.kind == MaterialKind.PDF }
+            .mapNotNull { mat ->
+                val file = File(mat.uriOrUrl)
+                if (file.exists()) {
+                    runCatching { FileProvider.getUriForFile(context, authority, file) }.getOrNull()
+                } else null
+            }
     }
 
     private fun countPages(file: File): Int {

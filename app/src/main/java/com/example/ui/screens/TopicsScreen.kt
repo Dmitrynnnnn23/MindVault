@@ -21,9 +21,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -182,6 +184,7 @@ fun TopicsScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = ObsidianBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showCreateDialog = true },
@@ -275,8 +278,8 @@ fun TopicsScreen(
             item(key = "category_tabs") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         items(TopicFilterTab.entries) { tab ->
                             val selected = activeTab == tab
@@ -294,20 +297,23 @@ fun TopicsScreen(
                                 label = "tab_ring_color"
                             )
                             val underlineWidth by animateDpAsState(
-                                targetValue = if (selected) 28.dp else 0.dp,
+                                targetValue = if (selected) 32.dp else 0.dp,
                                 animationSpec = tween(220, easing = FastOutSlowInEasing),
                                 label = "tab_underline_width"
                             )
                             Column(
                                 modifier = Modifier
+                                    .heightIn(min = 50.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable { activeTab = tab }
-                                    .padding(top = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                    .padding(horizontal = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Bottom
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                    modifier = Modifier.padding(bottom = 10.dp)
+                                    modifier = Modifier.padding(top = 10.dp, bottom = 10.dp)
                                 ) {
                                     OutlinedIconRing(
                                         imageVector = tab.icon,
@@ -316,7 +322,7 @@ fun TopicsScreen(
                                         ringColor = ringColor,
                                         ringWidth = if (selected) 0.95.dp else 0.75.dp,
                                         ringSize = 24.dp,
-                                        iconSize = 14.dp
+                                        iconSize = 15.dp
                                     )
                                     Text(
                                         text = "${tab.label}$countSuffix",
@@ -328,7 +334,7 @@ fun TopicsScreen(
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .height(2.dp)
+                                        .height(2.5.dp)
                                         .width(underlineWidth)
                                         .clip(RoundedCornerShape(50))
                                         .background(CyanAccent)

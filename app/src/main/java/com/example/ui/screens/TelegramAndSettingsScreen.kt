@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,12 +26,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.Save
@@ -86,6 +90,7 @@ import com.example.ui.components.ElevatedPrimaryButton
 import com.example.ui.components.OutlinedIconRing
 import com.example.ui.components.TechCard
 import com.example.ui.components.getAppSigningSha1
+import com.example.ui.components.launchSavePdfsToGoogleDriveApp
 import com.example.ui.components.rememberGoogleDriveSyncLauncher
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.BorderSubtle
@@ -125,6 +130,9 @@ fun TelegramAndSettingsScreen(
         imageModel: String
     ) -> Unit,
     onSyncGoogleDriveWithToken: (accessToken: String) -> Unit,
+    onExportDriveBackup: (Uri) -> Unit,
+    onImportDriveBackup: (Uri) -> Unit,
+    onRequestSharePdfsToDrive: (onReady: (List<Uri>) -> Unit) -> Unit,
     onDriveAuthError: (String) -> Unit,
     onSaveTelegramConfig: (
         botToken: String,
@@ -150,7 +158,8 @@ fun TelegramAndSettingsScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val appSha1 = remember(context) { getAppSigningSha1(context) }
-    var showDriveSetupHint by remember { mutableStateOf(false) }
+    var showAdvancedDriveApi by remember { mutableStateOf(false) }
+    var manualDriveToken by remember { mutableStateOf("") }
     var lastDriveAuthErr by remember { mutableStateOf<String?>(null) }
 
     var hasNotificationPermission by remember {
@@ -162,6 +171,24 @@ fun TelegramAndSettingsScreen(
         hasNotificationPermission = granted
     }
 
+    val createDriveBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            lastDriveAuthErr = null
+            onExportDriveBackup(uri)
+        }
+    }
+
+    val importDriveBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            lastDriveAuthErr = null
+            onImportDriveBackup(uri)
+        }
+    }
+
     val launchDriveAuth = rememberGoogleDriveSyncLauncher(
         onTokenReady = { token ->
             lastDriveAuthErr = null
@@ -169,7 +196,7 @@ fun TelegramAndSettingsScreen(
         },
         onError = { err ->
             lastDriveAuthErr = err
-            showDriveSetupHint = true
+            showAdvancedDriveApi = true
             onDriveAuthError(err)
         }
     )
@@ -456,7 +483,7 @@ fun TelegramAndSettingsScreen(
             }
         }
 
-        // Google Drive Sources Sync Card
+        // Google Drive Sync Card — Zero-Setup Local APK mode + Optional API OAuth
         item(key = "google_drive_card") {
             val lastSyncFormatted = remember(settings.driveLastSyncedAt) {
                 if (settings.driveLastSyncedAt > 0L) {
@@ -480,22 +507,29 @@ fun TelegramAndSettingsScreen(
                         ringSize = 32.dp,
                         iconSize = 17.dp
                     )
-                    Text(
-                        text = "Google Диск — источники",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Google Диск",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Работает в локальном APK без SHA-1 и OAuth",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyanAccent
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Синхронизация PDF-файлов, ссылок и описаний в папку «NodeMind Sources» на Google Диске.",
+                    text = "Сохраняйте и восстанавливайте всю базу тем, заметок, формул и ссылок прямо через Google Диск на телефоне — достаточно выбрать Google Диск в системном окне.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
                 if (lastSyncFormatted != null) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Последняя синхронизация: $lastSyncFormatted",
+                        text = "Последний обмен: $lastSyncFormatted",
                         style = MaterialTheme.typography.labelSmall,
                         color = CyanAccent
                     )
@@ -522,11 +556,14 @@ fun TelegramAndSettingsScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
                 ElevatedPrimaryButton(
-                    onClick = launchDriveAuth,
+                    onClick = {
+                        val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                        createDriveBackupLauncher.launch("NodeMind_backup_$stamp.json")
+                    },
                     enabled = !isDriveSyncing,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("google_drive_sync_button")
+                        .testTag("google_drive_export_backup_button")
                 ) {
                     if (isDriveSyncing) {
                         CircularProgressIndicator(
@@ -535,26 +572,82 @@ fun TelegramAndSettingsScreen(
                             color = ObsidianBg
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Синхронизирую источники...")
+                        Text("Синхронизация...")
                     } else {
                         OutlinedIconRing(
-                            imageVector = Icons.Outlined.CloudSync,
+                            imageVector = Icons.Outlined.CloudUpload,
                             contentDescription = null,
                             tint = ObsidianBg,
                             ringColor = ObsidianBg.copy(alpha = 0.38f),
                             ringSize = 24.dp,
-                            iconSize = 14.dp
+                            iconSize = 15.dp
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            if (settings.driveConnected) "Синхронизировать с Google Диском" else "Подключить Google Диск"
-                        )
+                        Text("Сохранить базу на Google Диск")
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            importDriveBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                        enabled = !isDriveSyncing,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(0.75.dp, CyanAccent.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("google_drive_import_backup_button")
+                    ) {
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.CloudDownload,
+                            contentDescription = null,
+                            tint = CyanAccent,
+                            ringSize = 22.dp,
+                            iconSize = 15.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Загрузить", color = TextPrimary, maxLines = 1)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            onRequestSharePdfsToDrive { uris ->
+                                launchSavePdfsToGoogleDriveApp(context, uris)
+                                    .onSuccess {
+                                        onDriveAuthError("Открыт Google Диск для сохранения PDF (${uris.size} шт.)")
+                                    }
+                                    .onFailure { e ->
+                                        onDriveAuthError(e.localizedMessage ?: "Нет локальных PDF для отправки")
+                                    }
+                            }
+                        },
+                        enabled = !isDriveSyncing,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(0.75.dp, BorderSubtle),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("google_drive_share_pdfs_button")
+                    ) {
+                        OutlinedIconRing(
+                            imageVector = Icons.Outlined.PictureAsPdf,
+                            contentDescription = null,
+                            tint = TextPrimary,
+                            ringSize = 22.dp,
+                            iconSize = 15.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("PDF на Диск", color = TextPrimary, maxLines = 1)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = { showDriveSetupHint = !showDriveSetupHint },
+                    onClick = { showAdvancedDriveApi = !showAdvancedDriveApi },
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(0.5.dp, BorderSubtle),
                     modifier = Modifier
@@ -562,12 +655,16 @@ fun TelegramAndSettingsScreen(
                         .testTag("google_drive_sha1_toggle")
                 ) {
                     Text(
-                        text = if (showDriveSetupHint) "Скрыть SHA-1 подписи APK" else "Показать SHA-1 для локального APK",
+                        text = if (showAdvancedDriveApi) {
+                            "Скрыть расширенную синхронизацию API"
+                        } else {
+                            "Прямая синхронизация API (OAuth / токен)"
+                        },
                         color = TextSecondary
                     )
                 }
 
-                if (showDriveSetupHint) {
+                if (showAdvancedDriveApi) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -577,18 +674,66 @@ fun TelegramAndSettingsScreen(
                     ) {
                         Column(
                             modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            OutlinedButton(
+                                onClick = launchDriveAuth,
+                                enabled = !isDriveSyncing,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(0.75.dp, CyanAccent.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("google_drive_sync_button")
+                            ) {
+                                OutlinedIconRing(
+                                    imageVector = Icons.Outlined.CloudSync,
+                                    contentDescription = null,
+                                    tint = CyanAccent,
+                                    ringSize = 22.dp,
+                                    iconSize = 14.dp
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Войти через Google Play Services", color = TextPrimary)
+                            }
+
                             Text(
-                                text = "Для локально собранного APK добавьте Android OAuth-клиент в Google Cloud Console (проект gen-lang-client-0923140266 → APIs & Services → Credentials → Create OAuth Client ID → Android) и включите Google Drive API:",
+                                text = "Или вставьте временный OAuth-токен (например, из Google OAuth Playground со scope drive.file) — работает на локальном APK без настройки SHA-1:",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
-                            Text(
-                                text = "Package: ${context.packageName}",
-                                style = CodeTextStyle.copy(color = TextPrimary)
+                            OutlinedTextField(
+                                value = manualDriveToken,
+                                onValueChange = { manualDriveToken = it },
+                                label = { Text("OAuth Access Token (ya29...)") },
+                                singleLine = true,
+                                textStyle = CodeTextStyle.copy(color = TextPrimary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("google_drive_manual_token_input")
                             )
+                            OutlinedButton(
+                                onClick = {
+                                    val cleanToken = manualDriveToken.trim().removePrefix("Bearer ").trim()
+                                    if (cleanToken.isNotBlank()) {
+                                        lastDriveAuthErr = null
+                                        onSyncGoogleDriveWithToken(cleanToken)
+                                    }
+                                },
+                                enabled = !isDriveSyncing && manualDriveToken.isNotBlank(),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(0.5.dp, BorderSubtle),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("google_drive_manual_token_sync_button")
+                            ) {
+                                Text("Синхронизировать по токену", color = CyanAccent)
+                            }
+
                             if (appSha1.isNotBlank()) {
+                                Text(
+                                    text = "Package: ${context.packageName}",
+                                    style = CodeTextStyle.copy(color = TextSecondary)
+                                )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -714,35 +859,83 @@ fun TelegramAndSettingsScreen(
                 )
 
                 if (testResult != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     val ok = testResult is TelegramConnectionResult.Success
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (ok) EmeraldAccent.copy(alpha = 0.14f) else CoralRedAccent.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, if (ok) EmeraldAccent.copy(alpha = 0.4f) else CoralRedAccent.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = RoundedCornerShape(12.dp),
+                        color = ObsidianBg,
+                        border = BorderStroke(
+                            width = 0.85.dp,
+                            color = if (ok) CyanAccent.copy(alpha = 0.55f) else AmberAccent.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("telegram_diagnostic_card")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedIconRing(
-                                imageVector = if (ok) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline,
-                                contentDescription = null,
-                                tint = if (ok) CyanAccent else CoralRedAccent,
-                                ringSize = 28.dp,
-                                iconSize = 15.dp
-                            )
-                            Text(
-                                text = when (testResult) {
-                                    is TelegramConnectionResult.Success ->
-                                        "Связь активна: ${testResult.botUsername} → ${testResult.chatTitle}"
-                                    is TelegramConnectionResult.Error -> testResult.message
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (ok) TextPrimary else CoralRedAccent
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedIconRing(
+                                    imageVector = if (ok) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = if (ok) CyanAccent else TextPrimary,
+                                    ringSize = 26.dp,
+                                    iconSize = 16.dp
+                                )
+                                Text(
+                                    text = when (testResult) {
+                                        is TelegramConnectionResult.Success ->
+                                            "Связь активна: ${testResult.botUsername} → ${testResult.chatTitle}"
+                                        is TelegramConnectionResult.Error -> testResult.title
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (ok) CyanAccent else TextPrimary
+                                )
+                            }
+
+                            when (testResult) {
+                                is TelegramConnectionResult.Success -> {
+                                    Text(
+                                        text = "Бот найден ✓ · Канал найден ✓ · Права публикации подтверждены ✓",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                                is TelegramConnectionResult.Error -> {
+                                    Text(
+                                        text = testResult.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = SurfaceCard,
+                                        border = BorderStroke(0.5.dp, CyanAccent.copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "Что исправить:",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = CyanAccent
+                                            )
+                                            Text(
+                                                text = testResult.fixHint,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

@@ -114,6 +114,7 @@ import com.example.ui.components.TechCard
 import com.example.ui.components.TelegramSectionGroup
 import com.example.ui.components.TopicTypeBadge
 import com.example.ui.components.buttonDepthShadow
+import com.example.ui.components.launchSavePdfsToGoogleDriveApp
 import com.example.ui.components.rememberGoogleDriveSyncLauncher
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.BorderSubtle
@@ -346,11 +347,23 @@ fun TopicDetailScreen(
                 accentColor = CyanAccent,
                 onBack = { activeSection = null }
             ) { innerPadding ->
+                val localContext = LocalContext.current
                 TopicSourcesTab(
                     materials = materials,
                     isDriveSyncing = isDriveSyncing,
                     onImportPdfClick = { pdfPicker.launch(arrayOf("application/pdf")) },
                     onAddLinkClick = { showAddLinkMaterialDialog = true },
+                    onSharePdfsToDriveClick = {
+                        viewModel.prepareShareablePdfUris(scopeTopicId = topicId) { uris ->
+                            launchSavePdfsToGoogleDriveApp(localContext, uris)
+                                .onSuccess {
+                                    viewModel.showMessage("Открыт Google Диск для сохранения PDF (${uris.size} шт.)")
+                                }
+                                .onFailure { e ->
+                                    viewModel.showMessage(e.localizedMessage ?: "Сначала добавьте PDF в эту тему")
+                                }
+                        }
+                    },
                     onSyncGoogleDriveClick = launchDriveSync,
                     onOpenPdf = onOpenPdf,
                     onDeleteMaterial = { viewModel.deleteMaterial(it) },
@@ -1469,6 +1482,7 @@ private fun TopicSourcesTab(
     isDriveSyncing: Boolean,
     onImportPdfClick: () -> Unit,
     onAddLinkClick: () -> Unit,
+    onSharePdfsToDriveClick: () -> Unit,
     onSyncGoogleDriveClick: () -> Unit,
     onOpenPdf: (filePath: String, title: String) -> Unit,
     onDeleteMaterial: (Long) -> Unit,
@@ -1502,7 +1516,7 @@ private fun TopicSourcesTab(
                             iconSize = 14.dp
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("PDF")
+                        Text("PDF / Диск")
                     }
                     OutlinedButton(
                         onClick = onAddLinkClick,
@@ -1527,7 +1541,7 @@ private fun TopicSourcesTab(
                 }
 
                 OutlinedButton(
-                    onClick = onSyncGoogleDriveClick,
+                    onClick = onSharePdfsToDriveClick,
                     enabled = !isDriveSyncing,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -1554,7 +1568,7 @@ private fun TopicSourcesTab(
                             iconSize = 14.dp
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Синхронизировать с Google Диском", color = TextPrimary)
+                        Text("Сохранить PDF на Google Диск", color = TextPrimary)
                     }
                 }
             }
