@@ -22,12 +22,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -55,8 +55,8 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Functions
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Restore
-import androidx.compose.material.icons.outlined.SubdirectoryArrowRight
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
@@ -78,12 +78,14 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -123,10 +125,38 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WhiteAccent
 import kotlinx.coroutines.launch
 
+private const val AUTO_SAVE_REVISION_LABEL = "Автосохранение"
+private const val MAX_AUTO_SAVED_REVISIONS = 20
+
 private data class BentoBlockItem(
     val uid: Long,
     val data: NoteBlockData
 )
+
+private fun appendAutoRevisionIfChanged(current: NoteBlockData): NoteBlockData {
+    val trimmed = current.text.trim()
+    if (trimmed.isEmpty()) return current
+    val latestText = current.revisions.firstOrNull()?.text?.trim()
+    if (latestText == trimmed) return current
+
+    val snapshot = NoteBlockRevision(
+        label = AUTO_SAVE_REVISION_LABEL,
+        text = current.text,
+        dateMillis = current.dateMillis,
+        savedAt = System.currentTimeMillis()
+    )
+    val combined = listOf(snapshot) + current.revisions
+    var autoCount = 0
+    val pruned = combined.filter { rev ->
+        if (rev.label == AUTO_SAVE_REVISION_LABEL) {
+            autoCount++
+            autoCount <= MAX_AUTO_SAVED_REVISIONS
+        } else {
+            true
+        }
+    }
+    return current.copy(revisions = pruned)
+}
 
 private data class FormulaTemplate(
     val label: String,
@@ -187,6 +217,7 @@ fun FullScreenBentoNoteSection(
     }
 
     var editingUid by remember(sectionTitle) { mutableStateOf<Long?>(null) }
+    var editingInitialText by remember(sectionTitle) { mutableStateOf<String?>(null) }
 
     val currentEncoded = remember(blocks, lastSavedRaw, starterSentence) {
         NoteBlockCodec.encodeRichNormalized(
@@ -225,8 +256,14 @@ fun FullScreenBentoNoteSection(
         }
     }
 
+    fun openBlockForEditing(item: BentoBlockItem) {
+        editingInitialText = item.data.text
+        editingUid = item.uid
+    }
+
     fun finishBlockEditing(uid: Long) {
         val target = blocks.firstOrNull { it.uid == uid }
+        val changedSinceOpen = target != null && target.data.text.trim() != editingInitialText?.trim()
         val cleaned = if (
             target != null &&
             blocks.size > 1 &&
@@ -235,10 +272,17 @@ fun FullScreenBentoNoteSection(
         ) {
             blocks.filterNot { it.uid == uid }
         } else {
-            blocks
+            blocks.map { item ->
+                if (item.uid == uid && changedSinceOpen) {
+                    item.copy(data = appendAutoRevisionIfChanged(item.data))
+                } else {
+                    item
+                }
+            }
         }
         blocks = cleaned
         editingUid = null
+        editingInitialText = null
         persistNow(cleaned, forceSave = true)
     }
 
@@ -252,6 +296,7 @@ fun FullScreenBentoNoteSection(
             data = NoteBlockData(text = "", dateMillis = System.currentTimeMillis())
         )
         blocks = updated
+        editingInitialText = ""
         editingUid = uid
         persistNow(updated)
         scope.launch {
@@ -264,13 +309,51 @@ fun FullScreenBentoNoteSection(
         val updated = if (remaining.isEmpty()) {
             val freshUid = nextUid++
             editingUid = null
+            editingInitialText = null
             listOf(BentoBlockItem(uid = freshUid, data = NoteBlockData(text = "")))
         } else {
-            if (editingUid == uid) editingUid = null
+            if (editingUid == uid) {
+                editingUid = null
+                editingInitialText = null
+            }
             remaining
         }
         blocks = updated
         persistNow(updated, forceSave = true)
+    }
+
+    val latestBlocks by rememberUpdatedState(blocks)
+    val latestEditingUid by rememberUpdatedState(editingUid)
+    val latestEditingInitialText by rememberUpdatedState(editingInitialText)
+    val latestLastSavedRaw by rememberUpdatedState(lastSavedRaw)
+    val latestOnSave by rememberUpdatedState(onSave)
+
+    DisposableEffect(sectionTitle) {
+        onDispose {
+            val activeUid = latestEditingUid
+            val finalBlocks = if (activeUid != null) {
+                val target = latestBlocks.firstOrNull { it.uid == activeUid }
+                val changedSinceOpen = target != null && target.data.text.trim() != latestEditingInitialText?.trim()
+                if (changedSinceOpen) {
+                    latestBlocks.map { item ->
+                        if (item.uid == activeUid) item.copy(data = appendAutoRevisionIfChanged(item.data)) else item
+                    }
+                } else {
+                    latestBlocks
+                }
+            } else {
+                latestBlocks
+            }
+            val encoded = NoteBlockCodec.encodeRichNormalized(
+                blocks = finalBlocks.map { it.data },
+                savedInitialRaw = latestLastSavedRaw,
+                starterSentence = starterSentence
+            )
+            val normalizedSaved = NoteBlockCodec.encodeRich(NoteBlockCodec.decodeRich(latestLastSavedRaw))
+            if (encoded != normalizedSaved) {
+                latestOnSave(encoded)
+            }
+        }
     }
 
     BackHandler {
@@ -335,8 +418,8 @@ fun FullScreenBentoNoteSection(
                 },
                 onSaveRevision = { label ->
                     updateBlock(activeBlock.uid, persistImmediately = true) { current ->
-                        val revNumber = current.revisions.size + 1
-                        val cleanLabel = label.trim().ifBlank { "Сохранение #$revNumber" }
+                        val manualCount = current.revisions.count { it.label != AUTO_SAVE_REVISION_LABEL } + 1
+                        val cleanLabel = label.trim().ifBlank { "Сохранение #$manualCount" }
                         val snapshot = NoteBlockRevision(
                             label = cleanLabel,
                             text = current.text,
@@ -380,9 +463,11 @@ fun FullScreenBentoNoteSection(
         } else {
             Scaffold(
                 containerColor = ObsidianBg,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 topBar = {
                     Column {
                         TopAppBar(
+                            windowInsets = WindowInsets(0, 0, 0, 0),
                             title = {
                                 Column {
                                     Text(
@@ -494,7 +579,7 @@ fun FullScreenBentoNoteSection(
                                 data = item.data,
                                 placeholder = if (index == 0) starterSentence else "Запишите отдельную мысль или вывод...",
                                 canDelete = blocks.size > 1 || item.data.text.isNotBlank() || item.data.revisions.isNotEmpty(),
-                                onOpenFullScreen = { editingUid = item.uid },
+                                onOpenFullScreen = { openBlockForEditing(item) },
                                 onDelete = { deleteBlock(item.uid) }
                             )
                         }
@@ -561,6 +646,7 @@ private fun FullScreenSingleBlockEditor(
 
     var isPreviewMode by remember(blockUid) { mutableStateOf(false) }
     var showFormulaPalette by remember(blockUid) { mutableStateOf(false) }
+    var showLiveFormulaStrip by remember(blockUid) { mutableStateOf(true) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showSaveVersionDialog by remember { mutableStateOf(false) }
     var showVersionHistoryDialog by remember { mutableStateOf(false) }
@@ -604,9 +690,11 @@ private fun FullScreenSingleBlockEditor(
 
     Scaffold(
         containerColor = ObsidianBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Column {
                 TopAppBar(
+                    windowInsets = WindowInsets(0, 0, 0, 0),
                     title = {
                         Column {
                             Text(
@@ -744,7 +832,7 @@ private fun FullScreenSingleBlockEditor(
                                 modifier = Modifier.testTag("notes_toolbar_bullet")
                             )
                             NotesToolbarChip(
-                                icon = Icons.Outlined.SubdirectoryArrowRight,
+                                icon = Icons.Outlined.Remove,
                                 label = "Подпункт",
                                 active = false,
                                 onClick = {
@@ -834,9 +922,8 @@ private fun FullScreenSingleBlockEditor(
                 .fillMaxSize()
                 .background(ObsidianBg)
                 .padding(innerPadding)
-                .imePadding()
         ) {
-            // Automatic live-compiled formulas strip whenever formulas exist in editor mode
+            // Compact collapsible live-compiled formulas strip (never swallows the text editor)
             AnimatedVisibility(
                 visible = !isPreviewMode && liveFormulas.isNotEmpty(),
                 enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
@@ -847,36 +934,79 @@ private fun FullScreenSingleBlockEditor(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            itemsIndexed(liveFormulas) { fIdx, expr ->
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = SurfaceCard,
-                                    border = BorderStroke(0.6.dp, CyanAccent.copy(alpha = 0.32f))
+                        if (showLiveFormulaStrip) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 86.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                LazyRow(
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        if (liveFormulas.size > 1) {
-                                            Text(
-                                                text = "#${fIdx + 1}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = TextMuted
-                                            )
+                                    itemsIndexed(liveFormulas) { fIdx, expr ->
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = SurfaceCard,
+                                            border = BorderStroke(0.6.dp, CyanAccent.copy(alpha = 0.32f))
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                if (liveFormulas.size > 1) {
+                                                    Text(
+                                                        text = "#${fIdx + 1}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = TextMuted
+                                                    )
+                                                }
+                                                CompiledMathFormula(
+                                                    latex = expr,
+                                                    fontSize = 14.sp,
+                                                    color = WhiteAccent,
+                                                    scrollable = false
+                                                )
+                                            }
                                         }
-                                        CompiledMathFormula(
-                                            latex = expr,
-                                            fontSize = 15.sp,
-                                            color = WhiteAccent
-                                        )
                                     }
                                 }
+                                IconButton(
+                                    onClick = { showLiveFormulaStrip = false },
+                                    modifier = Modifier.testTag("hide_live_formula_strip_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "Свернуть превью формул",
+                                        tint = TextMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showLiveFormulaStrip = true }
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Формулы (${liveFormulas.size}) · нажмите, чтобы развернуть",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CyanAccent
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.Functions,
+                                    contentDescription = "Показать превью формул",
+                                    tint = CyanAccent,
+                                    modifier = Modifier.size(15.dp)
+                                )
                             }
                         }
                         HorizontalDivider(thickness = 0.5.dp, color = DividerHairline)
@@ -947,7 +1077,7 @@ private fun FullScreenSingleBlockEditor(
                             cursorBrush = SolidColor(CyanAccent),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 420.dp)
+                                .defaultMinSize(minHeight = 200.dp)
                                 .focusRequester(focusRequester)
                                 .testTag("bento_block_editor")
                         )
@@ -1088,7 +1218,7 @@ private fun FullScreenSingleBlockEditor(
             text = {
                 if (blockData.revisions.isEmpty()) {
                     Text(
-                        text = "Нажмите на значок закладки сверху, чтобы сделать снимок текущей редакции. Можно хранить сколько угодно сохранений для одного пункта.",
+                        text = "Версии сохраняются автоматически при редактировании и закрытии блока. Также вы можете в любой момент сохранить именованную версию через значок закладки сверху.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -1421,6 +1551,8 @@ private fun toggleBulletOnCurrentLine(value: TextFieldValue): TextFieldValue {
     val trimmed = line.trimStart()
     val newLine = when {
         trimmed.startsWith("• ") -> trimmed.removePrefix("• ")
+        trimmed.startsWith("– ") -> "• " + trimmed.removePrefix("– ")
+        trimmed.startsWith("— ") -> "• " + trimmed.removePrefix("— ")
         trimmed.startsWith("◦ ") -> "• " + trimmed.removePrefix("◦ ")
         trimmed.startsWith("▪ ") -> "• " + trimmed.removePrefix("▪ ")
         trimmed.startsWith("- ") || trimmed.startsWith("* ") -> "• " + trimmed.drop(2)
@@ -1440,8 +1572,8 @@ private fun addOrIndentSubPoint(value: TextFieldValue): TextFieldValue {
     val leadingSpaces = line.takeWhile { it == ' ' }.length
     val trimmed = line.trimStart()
 
-    // If current line already has content & cursor is at its end, insert a fresh sub-point line below!
-    if (trimmed.isNotEmpty() && cursor == range.last && (trimmed.startsWith("• ") || trimmed.startsWith("◦ ") || trimmed.startsWith("▪ "))) {
+    // If current line already has content & cursor is at its end, insert a fresh dash sub-point line below!
+    if (trimmed.isNotEmpty() && cursor == range.last && hasListPrefix(trimmed)) {
         val nextIndent = (leadingSpaces + 2).coerceAtMost(6)
         val marker = markerForIndent(nextIndent)
         val insertion = "\n" + " ".repeat(nextIndent) + marker
@@ -1449,7 +1581,7 @@ private fun addOrIndentSubPoint(value: TextFieldValue): TextFieldValue {
         return TextFieldValue(text = updatedText, selection = TextRange(cursor + insertion.length))
     }
 
-    // Otherwise indent current line one sub-level deeper
+    // Otherwise indent current line one sub-level deeper with dash marker
     val nextIndent = (leadingSpaces + 2).coerceAtMost(6)
     val contentWithoutMarker = stripListMarker(trimmed)
     val marker = markerForIndent(nextIndent)
@@ -1474,7 +1606,7 @@ private fun outdentCurrentLine(value: TextFieldValue): TextFieldValue {
             val nextIndent = (leadingSpaces - 2).coerceAtLeast(0)
             " ".repeat(nextIndent) + markerForIndent(nextIndent) + contentWithoutMarker
         }
-        trimmed.startsWith("• ") || trimmed.startsWith("◦ ") || trimmed.startsWith("▪ ") -> contentWithoutMarker
+        hasListPrefix(trimmed) -> contentWithoutMarker
         else -> line
     }
     val delta = newLine.length - line.length
@@ -1502,9 +1634,11 @@ private fun handleSmartListEnter(
     val numberedMatch = Regex("""^(\d+)([.)])\s(.*)$""").find(trimmed)
     val prefixAndRest: Pair<String, String>? = when {
         trimmed.startsWith("• ") -> "$indent• " to trimmed.removePrefix("• ")
-        trimmed.startsWith("◦ ") -> "$indent◦ " to trimmed.removePrefix("◦ ")
-        trimmed.startsWith("▪ ") -> "$indent▪ " to trimmed.removePrefix("▪ ")
-        trimmed.startsWith("- ") -> "$indent- " to trimmed.removePrefix("- ")
+        trimmed.startsWith("– ") -> "$indent– " to trimmed.removePrefix("– ")
+        trimmed.startsWith("— ") -> "$indent– " to trimmed.removePrefix("— ")
+        trimmed.startsWith("◦ ") -> "$indent– " to trimmed.removePrefix("◦ ")
+        trimmed.startsWith("▪ ") -> "$indent– " to trimmed.removePrefix("▪ ")
+        trimmed.startsWith("- ") -> "$indent– " to trimmed.removePrefix("- ")
         numberedMatch != null -> {
             val nextNum = (numberedMatch.groupValues[1].toIntOrNull() ?: 1) + 1
             val sep = numberedMatch.groupValues[2]
@@ -1529,14 +1663,24 @@ private fun handleSmartListEnter(
     )
 }
 
+private fun hasListPrefix(trimmed: String): Boolean =
+    trimmed.startsWith("• ") ||
+        trimmed.startsWith("– ") ||
+        trimmed.startsWith("— ") ||
+        trimmed.startsWith("◦ ") ||
+        trimmed.startsWith("▪ ") ||
+        trimmed.startsWith("- ") ||
+        trimmed.startsWith("* ")
+
 private fun markerForIndent(indentSpaces: Int): String = when {
     indentSpaces <= 0 -> "• "
-    indentSpaces <= 2 -> "◦ "
-    else -> "▪ "
+    else -> "– "
 }
 
 private fun stripListMarker(trimmed: String): String = when {
     trimmed.startsWith("• ") -> trimmed.removePrefix("• ")
+    trimmed.startsWith("– ") -> trimmed.removePrefix("– ")
+    trimmed.startsWith("— ") -> trimmed.removePrefix("— ")
     trimmed.startsWith("◦ ") -> trimmed.removePrefix("◦ ")
     trimmed.startsWith("▪ ") -> trimmed.removePrefix("▪ ")
     trimmed.startsWith("- ") || trimmed.startsWith("* ") -> trimmed.drop(2)

@@ -319,6 +319,8 @@ class GoogleDriveSyncRepository(
                         put("id", t.id)
                         put("title", t.title)
                         put("type", t.type.name)
+                        put("categoryId", t.categoryId)
+                        put("iconKey", t.iconKey)
                         put("difficulty", t.difficulty)
                         put("whatLearned", t.whatLearned)
                         put("whatUnderstood", t.whatUnderstood)
@@ -449,6 +451,8 @@ class GoogleDriveSyncRepository(
                 if (title.isBlank()) continue
                 val type = runCatching { TopicType.valueOf(obj.optString("type")) }
                     .getOrDefault(TopicType.PROGRAMMING_ALGORITHMS)
+                val categoryId = obj.optString("categoryId", "")
+                val iconKey = obj.optString("iconKey", "")
                 val difficulty = obj.optInt("difficulty", 3).coerceIn(1, 5)
                 val learned = obj.optString("whatLearned", "")
                 val understood = obj.optString("whatUnderstood", "")
@@ -462,6 +466,8 @@ class GoogleDriveSyncRepository(
                     if (updatedAt > existing.updatedAt) {
                         val merged = existing.copy(
                             type = type,
+                            categoryId = categoryId.ifBlank { existing.categoryId },
+                            iconKey = iconKey.ifBlank { existing.iconKey },
                             difficulty = difficulty,
                             whatLearned = learned.ifBlank { existing.whatLearned },
                             whatUnderstood = understood.ifBlank { existing.whatUnderstood },
@@ -477,6 +483,8 @@ class GoogleDriveSyncRepository(
                     val created = TopicEntity(
                         title = title,
                         type = type,
+                        categoryId = categoryId,
+                        iconKey = iconKey,
                         difficulty = difficulty,
                         whatLearned = learned,
                         whatUnderstood = understood,

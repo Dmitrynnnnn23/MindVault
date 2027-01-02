@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.AddLink
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CenterFocusStrong
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Hub
@@ -64,9 +67,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -80,14 +86,19 @@ import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.data.local.TopicEntity
 import com.example.data.local.TopicLinkEntity
-import com.example.data.local.TopicType
 import com.example.data.local.TopicWithCounts
+import com.example.data.preferences.StudyCategory
 import com.example.ui.components.DifficultyMeter
 import com.example.ui.components.ElevatedPrimaryButton
 import com.example.ui.components.OutlinedIconRing
+import com.example.ui.components.StudyIconCatalog
 import com.example.ui.components.TechCard
 import com.example.ui.components.TopicTypeBadge
 import com.example.ui.components.buttonDepthShadow
+import com.example.ui.components.categoryAccentColor
+import com.example.ui.components.resolveTopicCategory
+import com.example.ui.components.resolveTopicCategoryName
+import com.example.ui.components.resolveTopicIcon
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CoralRedAccent
@@ -102,16 +113,311 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WhiteAccent
 import com.example.ui.theme.topicTypeColor
+import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
+
+private data class EdgeLabelPlacement(
+    val text: String,
+    val anchorX: Float,
+    val anchorY: Float,
+    val normalX: Float,
+    val normalY: Float,
+    val isHighlighted: Boolean,
+    val borderColor: Color
+)
+
+private data class AutoLayoutResult(
+    val positions: Map<Long, Offset>,
+    val fitZoom: Float,
+    val fitPan: Offset
+)
+
+/**
+ * Connected-component force-directed Auto Layout with guaranteed node clearance,
+ * shelf-packed clusters, organized singleton grid, and automatic viewport fitting.
+ */
+private fun computeCleanGraphAutoLayout(
+    topics: List<TopicWithCounts>,
+    links: List<TopicLinkEntity>,
+    canvasSize: IntSize
+): AutoLayoutResult {
+    if (topics.isEmpty() || canvasSize.width <= 0 || canvasSize.height <= 0) {
+        return AutoLayoutResult(emptyMap(), 1f, Offset.Zero)
+    }
+
+    val ids = topics.map { it.topic.id }
+    val idSet = ids.toSet()
+    val adj = HashMap<Long, MutableSet<Long>>(ids.size)
+    ids.forEach { adj[it] = LinkedHashSet() }
+    links.forEach { l ->
+        if (l.sourceTopicId in idSet && l.targetTopicId in idSet && l.sourceTopicId != l.targetTopicId) {
+            adj[l.sourceTopicId]?.add(l.targetTopicId)
+            adj[l.targetTopicId]?.add(l.sourceTopicId)
+        }
+    }
+
+    // 1. Decompose into connected components via BFS
+    val visited = HashSet<Long>(ids.size)
+    val linkedComponents = mutableListOf<List<Long>>()
+    val singletons = mutableListOf<Long>()
+
+    for (id in ids) {
+        if (id in visited) continue
+        val comp = mutableListOf<Long>()
+        val queue = ArrayDeque<Long>()
+        queue.add(id)
+        visited.add(id)
+        while (queue.isNotEmpty()) {
+            val curr = queue.removeFirst()
+            comp.add(curr)
+            adj[curr].orEmpty().forEach { nb ->
+                if (nb !in visited) {
+                    visited.add(nb)
+                    queue.add(nb)
+                }
+            }
+        }
+        if (comp.size == 1) {
+            singletons.add(comp.first())
+        } else {
+            // Order highest-degree hubs first for deterministic, balanced seeding
+            comp.sortByDescending { adj[it]?.size ?: 0 }
+            linkedComponents.add(comp)
+        }
+    }
+    linkedComponents.sortByDescending { it.size }
+
+    data class ClusterBox(
+        val coords: Map<Long, Offset>,
+        val width: Float,
+        val height: Float
+    )
+
+    val idealK = 265f
+    val minClearanceX = 235f
+    val minClearanceY = 195f
+
+    // 2. Run Fruchterman-Reingold + hard overlap elimination independently per cluster
+    val laidOutClusters = linkedComponents.map { comp ->
+        val n = comp.size
+        val compSet = comp.toSet()
+        val compEdges = links.filter {
+            it.sourceTopicId in compSet && it.targetTopicId in compSet && it.sourceTopicId != it.targetTopicId
+        }
+        val pos = HashMap<Long, Offset>(n)
+
+        if (n == 2) {
+            pos[comp[0]] = Offset(-155f, 0f)
+            pos[comp[1]] = Offset(155f, 0f)
+        } else {
+            // Place highest-degree hub at center if degree >= 3, others on a generous golden-angle spiral / ring
+            val hasCenterHub = (adj[comp.first()]?.size ?: 0) >= 3 && n >= 4
+            val ringNodes = if (hasCenterHub) comp.drop(1) else comp
+            if (hasCenterHub) {
+                pos[comp.first()] = Offset.Zero
+            }
+            val baseR = max(195f, idealK * sqrt(n.toFloat()) * 0.62f)
+            ringNodes.forEachIndexed { idx, nodeId ->
+                val angle = (2.0 * Math.PI * idx / ringNodes.size.coerceAtLeast(1)) - Math.PI / 2.0
+                val ringScale = if (ringNodes.size > 8 && idx % 2 == 1) 1.38f else 1.0f
+                pos[nodeId] = Offset(
+                    x = (baseR * ringScale * cos(angle)).toFloat(),
+                    y = (baseR * ringScale * sin(angle)).toFloat()
+                )
+            }
+
+            // Simulated annealing Fruchterman-Reingold force layout
+            val iterations = 130
+            for (iter in 0 until iterations) {
+                val progress = iter.toFloat() / iterations.toFloat()
+                val temp = 76f * (1f - progress) + 2f
+                val disp = HashMap<Long, Offset>(n)
+                comp.forEach { disp[it] = Offset.Zero }
+
+                // Repulsive forces between all pairs
+                for (i in 0 until n) {
+                    val u = comp[i]
+                    val pu = pos[u] ?: continue
+                    for (j in i + 1 until n) {
+                        val v = comp[j]
+                        val pv = pos[v] ?: continue
+                        var dx = pu.x - pv.x
+                        var dy = pu.y - pv.y
+                        var dist = hypot(dx, dy)
+                        if (dist < 1f) {
+                            dx = ((i + 1) * 7 % 11 - 5).toFloat().takeIf { it != 0f } ?: 3f
+                            dy = ((j + 1) * 5 % 11 - 5).toFloat().takeIf { it != 0f } ?: -3f
+                            dist = hypot(dx, dy)
+                        }
+                        var repForce = (idealK * idealK) / dist
+                        // Strong anti-clumping push whenever nodes get too close
+                        if (dist < minClearanceX) {
+                            repForce += (minClearanceX - dist) * 2.6f
+                        }
+                        val fx = (dx / dist) * repForce
+                        val fy = (dy / dist) * repForce
+                        disp[u] = (disp[u] ?: Offset.Zero) + Offset(fx, fy)
+                        disp[v] = (disp[v] ?: Offset.Zero) - Offset(fx, fy)
+                    }
+                }
+
+                // Attractive spring forces along edges
+                for (edge in compEdges) {
+                    val pu = pos[edge.sourceTopicId] ?: continue
+                    val pv = pos[edge.targetTopicId] ?: continue
+                    val dx = pv.x - pu.x
+                    val dy = pv.y - pu.y
+                    val dist = hypot(dx, dy).coerceAtLeast(1f)
+                    val attForce = (dist * dist) / (idealK * 1.18f)
+                    val fx = (dx / dist) * attForce
+                    val fy = (dy / dist) * attForce
+                    disp[edge.sourceTopicId] = (disp[edge.sourceTopicId] ?: Offset.Zero) + Offset(fx, fy)
+                    disp[edge.targetTopicId] = (disp[edge.targetTopicId] ?: Offset.Zero) - Offset(fx, fy)
+                }
+
+                // Gentle gravity toward cluster origin + apply temperature-clamped step
+                for (u in comp) {
+                    val p = pos[u] ?: continue
+                    val d = (disp[u] ?: Offset.Zero) + Offset(-p.x * 0.014f, -p.y * 0.014f)
+                    val mag = hypot(d.x, d.y).coerceAtLeast(0.001f)
+                    val step = min(mag, temp)
+                    pos[u] = Offset(p.x + (d.x / mag) * step, p.y + (d.y / mag) * step)
+                }
+            }
+
+            // Deterministic overlap elimination (anisotropic clearance for wide Russian node titles)
+            repeat(28) {
+                var movedAny = false
+                for (i in 0 until n) {
+                    val u = comp[i]
+                    val pu = pos[u] ?: continue
+                    for (j in i + 1 until n) {
+                        val v = comp[j]
+                        val pv = pos[v] ?: continue
+                        val dx = pu.x - pv.x
+                        val dy = pu.y - pv.y
+                        val nxNorm = dx / minClearanceX
+                        val nyNorm = dy / minClearanceY
+                        val ellipDist = hypot(nxNorm, nyNorm)
+                        if (ellipDist < 1.0f) {
+                            movedAny = true
+                            val safeDist = ellipDist.coerceAtLeast(0.01f)
+                            val push = (1.0f - ellipDist) * 0.55f
+                            val px = (nxNorm / safeDist) * push * minClearanceX
+                            val py = (nyNorm / safeDist) * push * minClearanceY
+                            pos[u] = Offset(pu.x + px, pu.y + py)
+                            pos[v] = Offset(pv.x - px, pv.y - py)
+                        }
+                    }
+                }
+                if (!movedAny) return@repeat
+            }
+        }
+
+        val minX = pos.values.minOf { it.x }
+        val maxX = pos.values.maxOf { it.x }
+        val minY = pos.values.minOf { it.y }
+        val maxY = pos.values.maxOf { it.y }
+        val normalized = pos.mapValues { (_, p) -> Offset(p.x - minX, p.y - minY) }
+        ClusterBox(
+            coords = normalized,
+            width = (maxX - minX).coerceAtLeast(160f),
+            height = (maxY - minY).coerceAtLeast(140f)
+        )
+    }
+
+    // 3. Shelf-pack linked clusters cleanly with generous padding
+    val worldPositions = HashMap<Long, Offset>(ids.size)
+    val clusterGap = 250f
+    val totalClusterArea = laidOutClusters.sumOf { ((it.width + clusterGap) * (it.height + clusterGap)).toDouble() }
+    val targetRowWidth = max(920f, (sqrt(totalClusterArea).toFloat() * 1.25f))
+
+    var cursorX = 0f
+    var cursorY = 0f
+    var rowMaxH = 0f
+    var packedMaxX = 0f
+
+    laidOutClusters.forEach { cluster ->
+        if (cursorX > 0f && cursorX + cluster.width > targetRowWidth) {
+            cursorX = 0f
+            cursorY += rowMaxH + clusterGap
+            rowMaxH = 0f
+        }
+        cluster.coords.forEach { (nodeId, local) ->
+            worldPositions[nodeId] = Offset(cursorX + local.x, cursorY + local.y)
+        }
+        cursorX += cluster.width + clusterGap
+        packedMaxX = max(packedMaxX, cursorX - clusterGap)
+        rowMaxH = max(rowMaxH, cluster.height)
+    }
+
+    // 4. Arrange isolated (unlinked) topics in a tidy, airy grid below linked clusters
+    if (singletons.isNotEmpty()) {
+        val startY = if (laidOutClusters.isEmpty()) 0f else cursorY + rowMaxH + clusterGap
+        val cols = max(2, ceil(sqrt(singletons.size * 1.35)).toInt()).coerceAtMost(5)
+        val cellW = 265f
+        val cellH = 215f
+        val gridWidth = (min(singletons.size, cols) - 1) * cellW
+        val offsetX = if (packedMaxX > gridWidth) (packedMaxX - gridWidth) / 2f else 0f
+
+        singletons.forEachIndexed { idx, nodeId ->
+            val col = idx % cols
+            val row = idx / cols
+            worldPositions[nodeId] = Offset(
+                x = offsetX + col * cellW,
+                y = startY + row * cellH
+            )
+        }
+    }
+
+    // 5. Center virtual world on canvas center & compute auto-fit zoom + pan
+    val minX = worldPositions.values.minOf { it.x }
+    val maxX = worldPositions.values.maxOf { it.x }
+    val minY = worldPositions.values.minOf { it.y }
+    val maxY = worldPositions.values.maxOf { it.y }
+    val worldCenterX = (minX + maxX) / 2f
+    val worldCenterY = (minY + maxY) / 2f
+
+    val cx = canvasSize.width / 2f
+    val cy = canvasSize.height / 2f
+    val centered = worldPositions.mapValues { (_, p) ->
+        Offset(
+            x = p.x - worldCenterX + cx,
+            y = p.y - worldCenterY + cy
+        )
+    }
+
+    // Account for node diameter + title width + top filter overlay clearance
+    val worldW = (maxX - minX) + 320f
+    val worldH = (maxY - minY) + 320f
+    val topOverlayReserve = min(canvasSize.height * 0.22f, 250f)
+    val bottomReserve = 84f
+    val availW = (canvasSize.width - 48f).coerceAtLeast(160f)
+    val availH = (canvasSize.height - topOverlayReserve - bottomReserve).coerceAtLeast(160f)
+
+    val fitZoom = min(availW / worldW, availH / worldH).coerceIn(0.38f, 1.15f)
+    val targetCenterY = topOverlayReserve + availH / 2f
+    val fitPan = Offset(0f, targetCenterY - cy)
+
+    return AutoLayoutResult(
+        positions = centered,
+        fitZoom = fitZoom,
+        fitPan = fitPan
+    )
+}
 
 @Composable
 fun KnowledgeGraphScreen(
     topics: List<TopicWithCounts>,
     links: List<TopicLinkEntity>,
+    categories: List<StudyCategory>,
     isLlmConfigured: Boolean,
     isAutoGraphBusy: Boolean,
     stoicMusicEnabled: Boolean,
@@ -122,12 +428,21 @@ fun KnowledgeGraphScreen(
     onDeleteLink: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var filterType by remember { mutableStateOf<TopicType?>(null) }
+    var selectedCategoryIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedTopicId by remember { mutableStateOf<Long?>(null) }
     var showCreateLinkDialogFor by remember { mutableStateOf<Long?>(null) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var layoutTrigger by remember { mutableStateOf(0) }
+
+    // Prune deleted categories from active graph selection automatically
+    LaunchedEffect(categories) {
+        val validIds = categories.map { it.id }.toSet()
+        if (selectedCategoryIds.any { it !in validIds }) {
+            selectedCategoryIds = selectedCategoryIds.filter { it in validIds }.toSet()
+        }
+    }
 
     // Automatically build knowledge graph edges via LLM whenever LLM is connected
     LaunchedEffect(isLlmConfigured, topics.size) {
@@ -136,8 +451,12 @@ fun KnowledgeGraphScreen(
         }
     }
 
-    val visibleTopics = remember(topics, filterType) {
-        if (filterType == null) topics else topics.filter { it.topic.type == filterType }
+    val visibleTopics = remember(topics, selectedCategoryIds) {
+        if (selectedCategoryIds.isEmpty()) {
+            topics
+        } else {
+            topics.filter { it.topic.effectiveCategoryId in selectedCategoryIds }
+        }
     }
     val visibleTopicIds = remember(visibleTopics) { visibleTopics.map { it.topic.id }.toSet() }
     val visibleLinks = remember(links, visibleTopicIds) {
@@ -146,82 +465,23 @@ fun KnowledgeGraphScreen(
 
     val nodePositions = remember { mutableStateMapOf<Long, Offset>() }
 
-    // Compute clean force-directed layout whenever topics/links/size change
-    LaunchedEffect(visibleTopics.map { it.topic.id }, visibleLinks.map { it.id }, canvasSize) {
+    // Automatically run clean anti-clumping Auto Layout + camera auto-fit whenever graph structure or viewport changes
+    LaunchedEffect(
+        visibleTopics.map { it.topic.id },
+        visibleLinks.map { "${it.sourceTopicId}->${it.targetTopicId}" },
+        canvasSize,
+        layoutTrigger
+    ) {
         if (canvasSize.width <= 0 || canvasSize.height <= 0 || visibleTopics.isEmpty()) return@LaunchedEffect
-
-        val cx = canvasSize.width / 2f
-        val cy = canvasSize.height / 2f
-        val baseRadius = min(canvasSize.width, canvasSize.height) * 0.30f
-
-        val positions = HashMap<Long, Offset>()
-        visibleTopics.forEachIndexed { idx, item ->
-            val existing = nodePositions[item.topic.id]
-            if (existing != null) {
-                positions[item.topic.id] = existing
-            } else {
-                val angle = (2.0 * Math.PI * idx / visibleTopics.size.coerceAtLeast(1)) - Math.PI / 2.0
-                val ring = if (visibleTopics.size == 1) 0f else baseRadius
-                positions[item.topic.id] = Offset(
-                    x = cx + (ring * cos(angle)).toFloat(),
-                    y = cy + (ring * sin(angle)).toFloat()
-                )
-            }
-        }
-
-        // Run lightweight deterministic relaxation iterations
-        val ids = visibleTopics.map { it.topic.id }
-        val repulsion = 18000f
-        val springLength = min(canvasSize.width, canvasSize.height) * 0.26f
-        val springStrength = 0.045f
-        val gravity = 0.02f
-
-        repeat(45) {
-            val forces = ids.associateWith { Offset.Zero }.toMutableMap()
-            for (i in ids.indices) {
-                for (j in i + 1 until ids.size) {
-                    val idA = ids[i]
-                    val idB = ids[j]
-                    val posA = positions[idA] ?: continue
-                    val posB = positions[idB] ?: continue
-                    val dx = posA.x - posB.x
-                    val dy = posA.y - posB.y
-                    val dist = hypot(dx, dy).coerceAtLeast(28f)
-                    val force = repulsion / (dist * dist)
-                    val fx = (dx / dist) * force
-                    val fy = (dy / dist) * force
-                    forces[idA] = (forces[idA] ?: Offset.Zero) + Offset(fx, fy)
-                    forces[idB] = (forces[idB] ?: Offset.Zero) - Offset(fx, fy)
-                }
-            }
-
-            for (link in visibleLinks) {
-                val posA = positions[link.sourceTopicId] ?: continue
-                val posB = positions[link.targetTopicId] ?: continue
-                val dx = posB.x - posA.x
-                val dy = posB.y - posA.y
-                val dist = hypot(dx, dy).coerceAtLeast(1f)
-                val delta = (dist - springLength) * springStrength
-                val fx = (dx / dist) * delta
-                val fy = (dy / dist) * delta
-                forces[link.sourceTopicId] = (forces[link.sourceTopicId] ?: Offset.Zero) + Offset(fx, fy)
-                forces[link.targetTopicId] = (forces[link.targetTopicId] ?: Offset.Zero) - Offset(fx, fy)
-            }
-
-            for (id in ids) {
-                val p = positions[id] ?: continue
-                val f = (forces[id] ?: Offset.Zero) + Offset((cx - p.x) * gravity, (cy - p.y) * gravity)
-                val stepX = f.x.coerceIn(-24f, 24f)
-                val stepY = f.y.coerceIn(-24f, 24f)
-                positions[id] = Offset(
-                    x = (p.x + stepX).coerceIn(72f, (canvasSize.width - 72f).coerceAtLeast(73f)),
-                    y = (p.y + stepY).coerceIn(110f, (canvasSize.height - 140f).coerceAtLeast(111f))
-                )
-            }
-        }
-
+        val result = computeCleanGraphAutoLayout(
+            topics = visibleTopics,
+            links = visibleLinks,
+            canvasSize = canvasSize
+        )
         nodePositions.clear()
-        nodePositions.putAll(positions)
+        nodePositions.putAll(result.positions)
+        zoom = result.fitZoom
+        panOffset = result.fitPan
     }
 
     val pulseTransition = rememberInfiniteTransition(label = "gap_pulse")
@@ -310,7 +570,7 @@ fun KnowledgeGraphScreen(
                     .onSizeChanged { canvasSize = it }
                     .pointerInput(Unit) {
                         detectTransformGestures { _, pan, gestureZoom, _ ->
-                            zoom = (zoom * gestureZoom).coerceIn(0.55f, 2.5f)
+                            zoom = (zoom * gestureZoom).coerceIn(0.28f, 2.6f)
                             panOffset += pan
                         }
                     }
@@ -373,50 +633,203 @@ fun KnowledgeGraphScreen(
                     }
                 }
 
-                // Draw edges
-                visibleLinks.forEach { link ->
-                    val pA = nodePositions[link.sourceTopicId] ?: return@forEach
-                    val pB = nodePositions[link.targetTopicId] ?: return@forEach
-                    val sA = toScreen(pA)
-                    val sB = toScreen(pB)
-                    val isHighlighted = selectedTopicId == link.sourceTopicId || selectedTopicId == link.targetTopicId
-                    val edgeColor = if (isHighlighted) CyanAccent else IndigoAccent.copy(alpha = 0.55f)
+                // Draw edges (curved arcs when multiple/bidirectional links exist between the same pair of nodes)
+                val visibleTopicMap = visibleTopics.associateBy { it.topic.id }
+                val linksByNodePair = visibleLinks.groupBy { link ->
+                    minOf(link.sourceTopicId, link.targetTopicId) to maxOf(link.sourceTopicId, link.targetTopicId)
+                }
+                val edgeLabelsToDraw = mutableListOf<EdgeLabelPlacement>()
 
-                    drawLine(
-                        color = edgeColor,
-                        start = sA,
-                        end = sB,
-                        strokeWidth = if (isHighlighted) 3.5f else 2f
-                    )
+                linksByNodePair.forEach { (pairKey, pairLinks) ->
+                    val (canonAId, canonBId) = pairKey
+                    val canonPosA = nodePositions[canonAId] ?: return@forEach
+                    val canonPosB = nodePositions[canonBId] ?: return@forEach
+                    val sCanonA = toScreen(canonPosA)
+                    val sCanonB = toScreen(canonPosB)
+                    val cdx = sCanonB.x - sCanonA.x
+                    val cdy = sCanonB.y - sCanonA.y
+                    val cDist = hypot(cdx, cdy).coerceAtLeast(1f)
+                    // Canonical perpendicular normal so A->B and B->A always curve to opposite sides
+                    val nx = -cdy / cDist
+                    val ny = cdx / cDist
 
-                    // Arrowhead near target node
-                    val angle = atan2(sB.y - sA.y, sB.x - sA.x)
-                    val arrowOffset = 46f * zoom
-                    val tip = Offset(
-                        x = sB.x - cos(angle) * arrowOffset,
-                        y = sB.y - sin(angle) * arrowOffset
-                    )
-                    val arrowSize = 14f * zoom.coerceIn(0.8f, 1.4f)
-                    val arrowPath = Path().apply {
-                        moveTo(tip.x, tip.y)
-                        lineTo(
-                            tip.x - arrowSize * cos(angle - 0.45f),
-                            tip.y - arrowSize * sin(angle - 0.45f)
-                        )
-                        lineTo(
-                            tip.x - arrowSize * cos(angle + 0.45f),
-                            tip.y - arrowSize * sin(angle + 0.45f)
-                        )
-                        close()
+                    val count = pairLinks.size
+                    val baseBendStep = (118f * zoom).coerceAtLeast(72f)
+
+                    pairLinks.forEachIndexed { idx, link ->
+                        val pA = nodePositions[link.sourceTopicId] ?: return@forEachIndexed
+                        val pB = nodePositions[link.targetTopicId] ?: return@forEachIndexed
+                        val sA = toScreen(pA)
+                        val sB = toScreen(pB)
+                        val isHighlighted = selectedTopicId == link.sourceTopicId || selectedTopicId == link.targetTopicId
+                        val edgeColor = if (isHighlighted) CyanAccent else IndigoAccent.copy(alpha = 0.62f)
+                        val strokeW = if (isHighlighted) 3.5f else 2.2f
+
+                        val targetItem = visibleTopicMap[link.targetTopicId]
+                        val targetR = ((28f + (targetItem?.topic?.difficulty ?: 3) * 5.5f) * zoom) + 7f * zoom
+
+                        val slot = idx - (count - 1) / 2f
+                        val ctrlOffset = if (count <= 1) 0f else slot * baseBendStep
+                        val mid = Offset((sA.x + sB.x) / 2f, (sA.y + sB.y) / 2f)
+                        val ctrl = Offset(mid.x + nx * ctrlOffset, mid.y + ny * ctrlOffset)
+
+                        if (abs(ctrlOffset) < 1f) {
+                            drawLine(
+                                color = edgeColor,
+                                start = sA,
+                                end = sB,
+                                strokeWidth = strokeW,
+                                cap = StrokeCap.Round
+                            )
+                        } else {
+                            val edgePath = Path().apply {
+                                moveTo(sA.x, sA.y)
+                                quadraticTo(ctrl.x, ctrl.y, sB.x, sB.y)
+                            }
+                            drawPath(
+                                path = edgePath,
+                                color = edgeColor,
+                                style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                            )
+                        }
+
+                        // Arrowhead tangent to the straight or curved edge near the target node boundary
+                        val arrowTip: Offset
+                        val arrowAngle: Float
+                        if (abs(ctrlOffset) < 1f) {
+                            arrowAngle = atan2(sB.y - sA.y, sB.x - sA.x)
+                            arrowTip = Offset(
+                                x = sB.x - cos(arrowAngle) * targetR,
+                                y = sB.y - sin(arrowAngle) * targetR
+                            )
+                        } else {
+                            val t = (1f - targetR / (cDist + abs(ctrlOffset) * 0.45f)).coerceIn(0.60f, 0.90f)
+                            val oneMinusT = 1f - t
+                            arrowTip = Offset(
+                                x = oneMinusT * oneMinusT * sA.x + 2f * oneMinusT * t * ctrl.x + t * t * sB.x,
+                                y = oneMinusT * oneMinusT * sA.y + 2f * oneMinusT * t * ctrl.y + t * t * sB.y
+                            )
+                            val tx = 2f * oneMinusT * (ctrl.x - sA.x) + 2f * t * (sB.x - ctrl.x)
+                            val ty = 2f * oneMinusT * (ctrl.y - sA.y) + 2f * t * (sB.y - ctrl.y)
+                            arrowAngle = atan2(ty, tx)
+                        }
+
+                        val arrowSize = 14f * zoom.coerceIn(0.8f, 1.4f)
+                        val arrowPath = Path().apply {
+                            moveTo(arrowTip.x, arrowTip.y)
+                            lineTo(
+                                arrowTip.x - arrowSize * cos(arrowAngle - 0.45f),
+                                arrowTip.y - arrowSize * sin(arrowAngle - 0.45f)
+                            )
+                            lineTo(
+                                arrowTip.x - arrowSize * cos(arrowAngle + 0.45f),
+                                arrowTip.y - arrowSize * sin(arrowAngle + 0.45f)
+                            )
+                            close()
+                        }
+                        drawPath(arrowPath, color = edgeColor)
+
+                        if (link.relationLabel.isNotBlank() && zoom >= 0.65f) {
+                            // Bezier peak at t = 0.5 sits at mid + 0.5 * (ctrl - mid)
+                            val peakX = mid.x + nx * (ctrlOffset * 0.5f)
+                            val peakY = mid.y + ny * (ctrlOffset * 0.5f)
+                            val outwardNudge = when {
+                                abs(ctrlOffset) < 1f -> 0f
+                                ctrlOffset > 0f -> 10f * zoom
+                                else -> -10f * zoom
+                            }
+                            val labelSign = if (ctrlOffset >= 0f) 1f else -1f
+                            edgeLabelsToDraw.add(
+                                EdgeLabelPlacement(
+                                    text = link.relationLabel.take(20),
+                                    anchorX = peakX + nx * outwardNudge,
+                                    anchorY = peakY + ny * outwardNudge,
+                                    normalX = nx * labelSign,
+                                    normalY = ny * labelSign,
+                                    isHighlighted = isHighlighted,
+                                    borderColor = edgeColor
+                                )
+                            )
+                        }
                     }
-                    drawPath(arrowPath, color = edgeColor)
+                }
 
-                    if (link.relationLabel.isNotBlank() && zoom >= 0.75f) {
-                        val mid = Offset((sA.x + sB.x) / 2f, (sA.y + sB.y) / 2f - 8f)
+                // Draw edge labels in a clean pass with dark pill backdrops & collision avoidance
+                if (edgeLabelsToDraw.isNotEmpty()) {
+                    edgeLabelPaint.textSize = (22f * zoom).coerceIn(16f, 28f)
+                    val fontMetrics = edgeLabelPaint.fontMetrics
+                    val textHeight = fontMetrics.descent - fontMetrics.ascent
+                    val padX = 12f * zoom.coerceIn(0.8f, 1.3f)
+                    val padY = 6f * zoom.coerceIn(0.8f, 1.3f)
+                    val pillH = textHeight + padY * 2f
+                    val placedLabelRects = mutableListOf<RectF>()
+
+                    edgeLabelsToDraw.forEach { item ->
+                        val textW = edgeLabelPaint.measureText(item.text)
+                        val pillW = textW + padX * 2f
+                        var cxLabel = item.anchorX
+                        var cyLabel = item.anchorY
+
+                        fun makeRect(cxPos: Float, cyPos: Float): RectF = RectF(
+                            cxPos - pillW / 2f - 4f,
+                            cyPos - pillH / 2f - 4f,
+                            cxPos + pillW / 2f + 4f,
+                            cyPos + pillH / 2f + 4f
+                        )
+
+                        var candidateRect = makeRect(cxLabel, cyLabel)
+                        if (placedLabelRects.any { RectF.intersects(it, candidateRect) }) {
+                            val step = pillH + 8f
+                            val offsets = listOf(1f, -1f, 2f, -2f, 3f, -3f, 4f, -4f)
+                            for (mult in offsets) {
+                                // Prefer nudging along the curve's outward normal, fallback vertically if horizontal
+                                val shiftX = item.normalX * step * mult
+                                val shiftY = if (abs(item.normalY) > 0.25f) {
+                                    item.normalY * step * mult
+                                } else {
+                                    step * mult
+                                }
+                                val testX = item.anchorX + shiftX
+                                val testY = item.anchorY + shiftY
+                                val testRect = makeRect(testX, testY)
+                                if (placedLabelRects.none { RectF.intersects(it, testRect) }) {
+                                    cxLabel = testX
+                                    cyLabel = testY
+                                    candidateRect = testRect
+                                    break
+                                }
+                            }
+                        }
+                        placedLabelRects.add(candidateRect)
+
+                        val topLeft = Offset(cxLabel - pillW / 2f, cyLabel - pillH / 2f)
+                        val pillSize = Size(pillW, pillH)
+                        val cornerR = CornerRadius(pillH / 2f, pillH / 2f)
+
+                        drawRoundRect(
+                            color = ObsidianBg.copy(alpha = 0.90f),
+                            topLeft = topLeft,
+                            size = pillSize,
+                            cornerRadius = cornerR
+                        )
+                        drawRoundRect(
+                            color = item.borderColor.copy(alpha = if (item.isHighlighted) 0.72f else 0.36f),
+                            topLeft = topLeft,
+                            size = pillSize,
+                            cornerRadius = cornerR,
+                            style = Stroke(width = 1.2f)
+                        )
+
+                        edgeLabelPaint.color = if (item.isHighlighted) {
+                            TextPrimary.toArgb()
+                        } else {
+                            TextSecondary.toArgb()
+                        }
+                        val baselineY = cyLabel - (fontMetrics.ascent + fontMetrics.descent) / 2f
                         drawContext.canvas.nativeCanvas.drawText(
-                            link.relationLabel.take(18),
-                            mid.x,
-                            mid.y,
+                            item.text,
+                            cxLabel,
+                            baselineY,
                             edgeLabelPaint
                         )
                     }
@@ -595,14 +1008,13 @@ fun KnowledgeGraphScreen(
                     ) {
                         IconButton(
                             onClick = {
-                                zoom = 1f
-                                panOffset = Offset.Zero
+                                layoutTrigger++
                             },
                             modifier = Modifier.testTag("graph_reset_camera_button")
                         ) {
                             OutlinedIconRing(
                                 imageVector = Icons.Outlined.CenterFocusStrong,
-                                contentDescription = "Центрировать граф",
+                                contentDescription = "Авто-раскладка и центрировать граф",
                                 tint = TextPrimary,
                                 ringSize = 32.dp,
                                 iconSize = 17.dp
@@ -641,9 +1053,16 @@ fun KnowledgeGraphScreen(
             ) {
                 item {
                     FilterChip(
-                        selected = filterType == null,
-                        onClick = { filterType = null },
-                        label = { Text("Все") },
+                        selected = selectedCategoryIds.isEmpty(),
+                        onClick = { selectedCategoryIds = emptySet() },
+                        label = {
+                            Text(
+                                if (selectedCategoryIds.isEmpty()) "Все" else "Все (${topics.size})"
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("graph_filter_all"),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = CyanAccent.copy(alpha = 0.24f),
                             selectedLabelColor = CyanAccent,
@@ -652,14 +1071,32 @@ fun KnowledgeGraphScreen(
                         )
                     )
                 }
-                items(TopicType.entries) { type ->
-                    val color = topicTypeColor(type)
+                items(categories, key = { it.id }) { category ->
+                    val color = if (category.isProgramming) CyanAccent else TextPrimary
+                    val isSelected = category.id in selectedCategoryIds
                     FilterChip(
-                        selected = filterType == type,
-                        onClick = { filterType = if (filterType == type) null else type },
-                        label = { Text(type.displayName) },
+                        selected = isSelected,
+                        onClick = {
+                            selectedCategoryIds = if (isSelected) {
+                                selectedCategoryIds - category.id
+                            } else {
+                                selectedCategoryIds + category.id
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isSelected) Icons.Outlined.Check else StudyIconCatalog.iconForKey(category.iconKey),
+                                contentDescription = null,
+                                tint = if (isSelected) color else TextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text(category.name) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("graph_filter_${category.id.lowercase()}"),
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = color.copy(alpha = 0.24f),
+                            selectedContainerColor = color.copy(alpha = 0.22f),
                             selectedLabelColor = color,
                             containerColor = SurfaceCard.copy(alpha = 0.92f),
                             labelColor = TextSecondary
@@ -683,10 +1120,20 @@ fun KnowledgeGraphScreen(
                     it.sourceTopicId == item.topic.id || it.targetTopicId == item.topic.id
                 }
                 val topicMap = remember(topics) { topics.associateBy { it.topic.id } }
+                val resolvedCategory = remember(item.topic, categories) {
+                    resolveTopicCategory(item.topic, categories)
+                }
+                val resolvedCategoryName = remember(item.topic, categories) {
+                    resolveTopicCategoryName(item.topic, categories)
+                }
+                val resolvedIcon = remember(item.topic, categories) {
+                    resolveTopicIcon(item.topic, categories)
+                }
+                val accentColor = categoryAccentColor(resolvedCategory, item.topic.type)
 
                 TechCard(
                     modifier = Modifier.fillMaxWidth(),
-                    borderColor = topicTypeColor(item.topic.type).copy(alpha = 0.7f),
+                    borderColor = accentColor.copy(alpha = 0.7f),
                     containerColor = SurfaceElevated.copy(alpha = 0.96f)
                 ) {
                     Row(
@@ -694,7 +1141,22 @@ fun KnowledgeGraphScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TopicTypeBadge(type = item.topic.type)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = resolvedIcon,
+                                contentDescription = null,
+                                tint = CyanAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            TopicTypeBadge(
+                                type = item.topic.type,
+                                labelOverride = resolvedCategoryName,
+                                accentOverride = accentColor
+                            )
+                        }
                         IconButton(onClick = { selectedTopicId = null }) {
                             OutlinedIconRing(
                                 imageVector = Icons.Outlined.Close,
@@ -727,16 +1189,18 @@ fun KnowledgeGraphScreen(
                     if (nodeLinks.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            nodeLinks.take(3).forEach { lnk ->
-                                val otherId = if (lnk.sourceTopicId == item.topic.id) lnk.targetTopicId else lnk.sourceTopicId
+                            nodeLinks.take(5).forEach { lnk ->
+                                val isOutgoing = lnk.sourceTopicId == item.topic.id
+                                val otherId = if (isOutgoing) lnk.targetTopicId else lnk.sourceTopicId
                                 val otherTitle = topicMap[otherId]?.topic?.title ?: return@forEach
+                                val arrow = if (isOutgoing) "→" else "←"
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "${lnk.relationLabel} → $otherTitle",
+                                        text = "${lnk.relationLabel} $arrow $otherTitle",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = IndigoAccent,
                                         modifier = Modifier.weight(1f)

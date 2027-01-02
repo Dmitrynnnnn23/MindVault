@@ -112,13 +112,18 @@ data class TopicEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val title: String,
     val type: TopicType = TopicType.PROGRAMMING_ALGORITHMS,
+    val categoryId: String = "",
+    val iconKey: String = "",
     val difficulty: Int = 3, // 1..5
     val whatLearned: String = "",
     val whatUnderstood: String = "",
     val thoughts: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
-)
+) {
+    val effectiveCategoryId: String
+        get() = categoryId.ifBlank { type.name }
+}
 
 @Entity(
     tableName = "knowledge_gaps",

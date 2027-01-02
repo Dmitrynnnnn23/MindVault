@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -277,6 +278,7 @@ fun NodeMindApp(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
             ) {
                 if (showTopLevelNav && useNavRail) {
                     NavigationRail(
@@ -375,15 +377,26 @@ fun NodeMindApp(
                                     onTopicClick = { id ->
                                         navController.navigate(Routes.topicDetail(id))
                                     },
-                                    onCreateTopic = { title, type, difficulty ->
+                                    onCreateTopic = { title, type, categoryId, iconKey, difficulty ->
                                         viewModel.createTopic(
                                             title = title,
                                             type = type,
+                                            categoryId = categoryId,
+                                            iconKey = iconKey,
                                             difficulty = difficulty,
                                             onCreated = { newTopicId ->
                                                 navController.navigate(Routes.topicDetail(newTopicId))
                                             }
                                         )
+                                    },
+                                    onAddCategory = { name, iconKey, isProgramming, onAdded ->
+                                        viewModel.addStudyCategory(name, iconKey, isProgramming, onAdded)
+                                    },
+                                    onUpdateCategory = { id, name, iconKey, isProgramming ->
+                                        viewModel.updateStudyCategory(id, name, iconKey, isProgramming)
+                                    },
+                                    onDeleteCategory = { id ->
+                                        viewModel.deleteStudyCategory(id)
                                     }
                                 )
                             }
@@ -392,6 +405,7 @@ fun NodeMindApp(
                                 KnowledgeGraphScreen(
                                     topics = topicsWithCounts,
                                     links = allLinks,
+                                    categories = settings.studyCategories,
                                     isLlmConfigured = settings.isLlmConfigured,
                                     isAutoGraphBusy = isAutoGraphBusy,
                                     stoicMusicEnabled = settings.stoicMusicEnabled,

@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TelegramSyncLogEntity::class,
         TopicAiArtifactEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(NodeMindConverters::class)
@@ -63,6 +63,13 @@ abstract class NodeMindDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE topics ADD COLUMN categoryId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE topics ADD COLUMN iconKey TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): NodeMindDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -70,7 +77,7 @@ abstract class NodeMindDatabase : RoomDatabase() {
                     NodeMindDatabase::class.java,
                     "nodemind_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

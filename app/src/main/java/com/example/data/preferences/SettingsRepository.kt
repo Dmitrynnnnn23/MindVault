@@ -56,6 +56,46 @@ data class YoutubeMusicTrack(
     val videoId: String
 )
 
+data class StudyCategory(
+    val id: String,
+    val name: String,
+    val iconKey: String,
+    val isProgramming: Boolean = false
+)
+
+fun defaultStudyCategories(): List<StudyCategory> = listOf(
+    StudyCategory(
+        id = "ECONOMICS",
+        name = "Экономика",
+        iconKey = "show_chart",
+        isProgramming = false
+    ),
+    StudyCategory(
+        id = "PSYCHOLOGY",
+        name = "Психология",
+        iconKey = "psychology",
+        isProgramming = false
+    ),
+    StudyCategory(
+        id = "MATH",
+        name = "Математика",
+        iconKey = "calculate",
+        isProgramming = false
+    ),
+    StudyCategory(
+        id = "PROGRAMMING_ALGORITHMS",
+        name = "Алгоритмы",
+        iconKey = "code",
+        isProgramming = true
+    ),
+    StudyCategory(
+        id = "MACHINE_LEARNING",
+        name = "ML",
+        iconKey = "hub",
+        isProgramming = true
+    )
+)
+
 data class UserSettings(
     val botToken: String = "",
     val channelId: String = "",
@@ -78,7 +118,8 @@ data class UserSettings(
     val driveLastSyncedAt: Long = 0L,
     val stoicMusicEnabled: Boolean = true,
     val activeMusicTrackId: String = AMBIENT_TRACK_ID,
-    val youtubeTracks: List<YoutubeMusicTrack> = emptyList()
+    val youtubeTracks: List<YoutubeMusicTrack> = emptyList(),
+    val studyCategories: List<StudyCategory> = defaultStudyCategories()
 ) {
     val isTelegramConfigured: Boolean
         get() = botToken.isNotBlank() && channelId.isNotBlank()
@@ -119,11 +160,18 @@ class SettingsRepository(private val context: Context) {
         val STOIC_MUSIC_ENABLED = booleanPreferencesKey("stoic_music_enabled")
         val ACTIVE_MUSIC_TRACK_ID = stringPreferencesKey("active_music_track_id")
         val YOUTUBE_TRACKS_JSON = stringPreferencesKey("youtube_tracks_json")
+        val STUDY_CATEGORIES_JSON = stringPreferencesKey("study_categories_json")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
         val provider = LlmProvider.fromName(prefs[Keys.LLM_PROVIDER])
         val tracks = decodeYoutubeTracks(prefs[Keys.YOUTUBE_TRACKS_JSON].orEmpty())
+        val rawCategories = prefs[Keys.STUDY_CATEGORIES_JSON]
+        val categories = if (rawCategories == null) {
+            defaultStudyCategories()
+        } else {
+            decodeStudyCategories(rawCategories)
+        }
         UserSettings(
             botToken = prefs[Keys.BOT_TOKEN] ?: "",
             channelId = prefs[Keys.CHANNEL_ID] ?: "",
@@ -146,7 +194,8 @@ class SettingsRepository(private val context: Context) {
             driveLastSyncedAt = prefs[Keys.DRIVE_LAST_SYNCED_AT] ?: 0L,
             stoicMusicEnabled = prefs[Keys.STOIC_MUSIC_ENABLED] ?: true,
             activeMusicTrackId = prefs[Keys.ACTIVE_MUSIC_TRACK_ID] ?: UserSettings.AMBIENT_TRACK_ID,
-            youtubeTracks = tracks
+            youtubeTracks = tracks,
+            studyCategories = categories
         )
     }
 
@@ -253,6 +302,90 @@ class SettingsRepository(private val context: Context) {
                 prefs[Keys.ACTIVE_MUSIC_TRACK_ID] = UserSettings.AMBIENT_TRACK_ID
             }
         }
+    }
+
+    suspend fun addStudyCategory(
+        name: String,
+        iconKey: String,
+        isProgramming: Boolean
+    ): StudyCategory {
+        val created = StudyCategory(
+            id = "cat_${UUID.randomUUID().toString().take(8)}",
+            name = name.trim(),
+            iconKey = iconKey.ifBlank { "lightbulb" },
+            isProgramming = isProgramming
+        )
+        context.dataStore.edit { prefs ->
+            val raw = prefs[Keys.STUDY_CATEGORIES_JSON]
+            val current = if (raw == null) defaultStudyCategories() else decodeStudyCategories(raw)
+            prefs[Keys.STUDY_CATEGORIES_JSON] = encodeStudyCategories(current + created)
+        }
+        return created
+    }
+
+    suspend fun updateStudyCategory(
+        id: String,
+        name: String,
+        iconKey: String,
+        isProgramming: Boolean
+    ) {
+        context.dataStore.edit { prefs ->
+            val raw = prefs[Keys.STUDY_CATEGORIES_JSON]
+            val current = if (raw == null) defaultStudyCategories() else decodeStudyCategories(raw)
+            val updated = current.map { cat ->
+                if (cat.id == id) {
+                    cat.copy(
+                        name = name.trim().ifBlank { cat.name },
+                        iconKey = iconKey.ifBlank { cat.iconKey },
+                        isProgramming = isProgramming
+                    )
+                } else cat
+            }
+            prefs[Keys.STUDY_CATEGORIES_JSON] = encodeStudyCategories(updated)
+        }
+    }
+
+    suspend fun deleteStudyCategory(id: String) {
+        context.dataStore.edit { prefs ->
+            val raw = prefs[Keys.STUDY_CATEGORIES_JSON]
+            val current = if (raw == null) defaultStudyCategories() else decodeStudyCategories(raw)
+            val updated = current.filterNot { it.id == id }
+            prefs[Keys.STUDY_CATEGORIES_JSON] = encodeStudyCategories(updated)
+        }
+    }
+
+    private fun decodeStudyCategories(raw: String): List<StudyCategory> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    val name = obj.optString("name")
+                    val iconKey = obj.optString("iconKey", "lightbulb")
+                    val isProg = obj.optBoolean("isProgramming", false)
+                    if (id.isNotBlank() && name.isNotBlank()) {
+                        add(StudyCategory(id = id, name = name, iconKey = iconKey, isProgramming = isProg))
+                    }
+                }
+            }
+        }.getOrElse { defaultStudyCategories() }
+    }
+
+    private fun encodeStudyCategories(categories: List<StudyCategory>): String {
+        val arr = JSONArray()
+        categories.forEach { c ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", c.id)
+                    put("name", c.name)
+                    put("iconKey", c.iconKey)
+                    put("isProgramming", c.isProgramming)
+                }
+            )
+        }
+        return arr.toString()
     }
 
     private fun decodeYoutubeTracks(raw: String): List<YoutubeMusicTrack> {

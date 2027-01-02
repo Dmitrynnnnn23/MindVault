@@ -6,6 +6,9 @@ import com.example.data.local.GapWithTopic
 import com.example.data.local.KnowledgeGapEntity
 import com.example.data.local.MaterialKind
 import com.example.data.local.NodeMindDao
+import com.example.data.local.NoteBlockCodec
+import com.example.data.local.NoteBlockData
+import com.example.data.local.NoteBlockRevision
 import com.example.data.local.PdfStorageHelper
 import com.example.data.local.ReviewActionType
 import com.example.data.local.ReviewLogEntity
@@ -87,13 +90,17 @@ class KnowledgeRepository(
         difficulty: Int,
         whatLearned: String,
         whatUnderstood: String,
-        thoughts: String
+        thoughts: String,
+        categoryId: String = type.name,
+        iconKey: String = ""
     ): Long {
         val now = System.currentTimeMillis()
         return dao.insertTopic(
             TopicEntity(
                 title = title.trim(),
                 type = type,
+                categoryId = categoryId.ifBlank { type.name },
+                iconKey = iconKey.trim(),
                 difficulty = difficulty.coerceIn(1, 5),
                 whatLearned = whatLearned.trim(),
                 whatUnderstood = whatUnderstood.trim(),
@@ -152,8 +159,9 @@ class KnowledgeRepository(
     suspend fun resolveGap(gapId: Long, explanation: String): KnowledgeGapEntity? {
         val existing = dao.getGapById(gapId) ?: return null
         val now = System.currentTimeMillis()
+        val cleanExplanation = explanation.trim()
         val updated = existing.copy(
-            explanation = explanation.trim(),
+            explanation = cleanExplanation,
             isResolved = true,
             reviewedCount = existing.reviewedCount + 1,
             lastReviewedAt = now,
@@ -168,7 +176,75 @@ class KnowledgeRepository(
                 timestamp = now
             )
         )
-        touchTopic(existing.topicId)
+        val topic = dao.getTopicById(existing.topicId)
+        if (topic != null) {
+            val questionHeader = "• ${existing.question.trim()}"
+            val formattedAnswer = cleanExplanation
+                .lines()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .joinToString("\n") { line ->
+                    if (line.startsWith("– ") || line.startsWith("- ") || line.startsWith("• ")) {
+                        "  $line"
+                    } else {
+                        "  – $line"
+                    }
+                }
+            val blockText = if (formattedAnswer.isNotEmpty()) {
+                "$questionHeader\n$formattedAnswer"
+            } else {
+                questionHeader
+            }
+
+            val blocks = NoteBlockCodec.decodeRich(topic.whatUnderstood).toMutableList()
+            val existingIdx = blocks.indexOfFirst { block ->
+                block.text.lineSequence().firstOrNull()?.trim() == questionHeader
+            }
+            if (existingIdx >= 0) {
+                val prev = blocks[existingIdx]
+                val updatedRevs = if (prev.text.trim() != blockText.trim()) {
+                    listOf(
+                        NoteBlockRevision(
+                            label = "Закрытый вопрос",
+                            text = blockText,
+                            dateMillis = now,
+                            savedAt = now
+                        )
+                    ) + prev.revisions
+                } else {
+                    prev.revisions
+                }
+                blocks[existingIdx] = prev.copy(
+                    text = blockText,
+                    dateMillis = now,
+                    revisions = updatedRevs
+                )
+            } else {
+                blocks.add(
+                    NoteBlockData(
+                        text = blockText,
+                        dateMillis = now,
+                        revisions = listOf(
+                            NoteBlockRevision(
+                                label = "Закрытый вопрос",
+                                text = blockText,
+                                dateMillis = now,
+                                savedAt = now
+                            )
+                        )
+                    )
+                )
+            }
+            val encodedKnowledge = NoteBlockCodec.encodeRich(blocks)
+            dao.updateTopic(
+                topic.copy(
+                    whatUnderstood = encodedKnowledge,
+                    updatedAt = now
+                )
+            )
+        } else {
+            touchTopic(existing.topicId)
+        }
         return updated
     }
 

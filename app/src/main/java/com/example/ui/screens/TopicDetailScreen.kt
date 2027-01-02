@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -103,6 +104,7 @@ import com.example.data.local.TopicEntity
 import com.example.data.local.TopicLinkEntity
 import com.example.data.local.TopicMaterialEntity
 import com.example.data.local.TopicType
+import com.example.data.preferences.StudyCategory
 import com.example.data.preferences.UserSettings
 import com.example.ui.components.CodeEditorWithLineNumbers
 import com.example.ui.components.CodeHighlightBlock
@@ -110,12 +112,19 @@ import com.example.ui.components.ElevatedPrimaryButton
 import com.example.ui.components.GapSelfCheckCloseDialog
 import com.example.ui.components.HairlineDivider
 import com.example.ui.components.OutlinedIconRing
+import com.example.ui.components.StudyIconCatalog
+import com.example.ui.components.StudyIconPickerDialog
+import com.example.ui.components.StudyIconSelectorRow
 import com.example.ui.components.TechCard
 import com.example.ui.components.TelegramSectionGroup
 import com.example.ui.components.TopicTypeBadge
 import com.example.ui.components.buttonDepthShadow
+import com.example.ui.components.categoryAccentColor
+import com.example.ui.components.isTopicProgramming
 import com.example.ui.components.launchSavePdfsToGoogleDriveApp
 import com.example.ui.components.rememberGoogleDriveSyncLauncher
+import com.example.ui.components.resolveTopicCategoryName
+import com.example.ui.components.resolveTopicIcon
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CodeTextStyle
@@ -198,8 +207,10 @@ fun TopicDetailScreen(
     if (currentTopic == null) {
         Scaffold(
             containerColor = ObsidianBg,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 TopAppBar(
+                    windowInsets = WindowInsets(0, 0, 0, 0),
                     title = { Text("Загрузка темы...", style = MaterialTheme.typography.titleMedium) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
@@ -228,9 +239,11 @@ fun TopicDetailScreen(
         return
     }
 
+    val isCodingTopic = isTopicProgramming(currentTopic, settings.studyCategories)
+
     // If topic type changed to non-programming while in code vault, return to hub
-    LaunchedEffect(currentTopic.type, activeSection) {
-        if (activeSection == TopicSection.CODE_VAULT && !currentTopic.type.isProgrammingType) {
+    LaunchedEffect(isCodingTopic, activeSection) {
+        if (activeSection == TopicSection.CODE_VAULT && !isCodingTopic) {
             activeSection = null
         }
     }
@@ -416,23 +429,39 @@ fun TopicDetailScreen(
 
         Scaffold(
             containerColor = ObsidianBg,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 Column {
                     TopAppBar(
+                        windowInsets = WindowInsets(0, 0, 0, 0),
                         title = {
-                            Column {
-                                Text(
-                                    text = currentTopic.title,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedIconRing(
+                                    imageVector = resolveTopicIcon(currentTopic, settings.studyCategories),
+                                    contentDescription = null,
+                                    tint = CyanAccent,
+                                    ringColor = WhiteAccent.copy(alpha = 0.36f),
+                                    ringSize = 32.dp,
+                                    iconSize = 16.dp,
+                                    containerColor = SurfaceCard
                                 )
-                                Text(
-                                    text = "${currentTopic.type.displayName} · сложность ${currentTopic.difficulty}/5",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextMuted
-                                )
+                                Column {
+                                    Text(
+                                        text = currentTopic.title,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${resolveTopicCategoryName(currentTopic, settings.studyCategories)} · сложность ${currentTopic.difficulty}/5",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextMuted
+                                    )
+                                }
                             }
                         },
                         navigationIcon = {
@@ -550,7 +579,7 @@ fun TopicDetailScreen(
                             onClick = { activeSection = TopicSection.SOURCES },
                             testTag = "section_tab_sources"
                         )
-                        if (currentTopic.type.isProgrammingType) {
+                        if (isCodingTopic) {
                             HairlineDivider(startIndent = 16.dp)
                             SectionTabRow(
                                 title = TopicSection.CODE_VAULT.title,
@@ -644,6 +673,7 @@ fun TopicDetailScreen(
     if (showEditMetaDialog) {
         EditTopicMetaDialog(
             topic = currentTopic,
+            categories = settings.studyCategories,
             onDismiss = { showEditMetaDialog = false },
             onSave = { updated ->
                 viewModel.updateTopic(updated)
@@ -814,9 +844,11 @@ private fun FullScreenSectionScaffold(
 ) {
     Scaffold(
         containerColor = ObsidianBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Column {
                 TopAppBar(
+                    windowInsets = WindowInsets(0, 0, 0, 0),
                     title = {
                         Column {
                             Text(
@@ -863,12 +895,18 @@ private fun FullScreenSectionScaffold(
 @Composable
 private fun EditTopicMetaDialog(
     topic: TopicEntity,
+    categories: List<StudyCategory>,
     onDismiss: () -> Unit,
     onSave: (TopicEntity) -> Unit
 ) {
     var title by remember(topic.id) { mutableStateOf(topic.title) }
-    var selectedType by remember(topic.id) { mutableStateOf(topic.type) }
+    var selectedCategoryId by remember(topic.id) { mutableStateOf(topic.effectiveCategoryId) }
+    var selectedIconKey by remember(topic.id) { mutableStateOf(topic.iconKey) }
+    var showIconPicker by remember { mutableStateOf(false) }
     var difficulty by remember(topic.id) { mutableIntStateOf(topic.difficulty) }
+
+    val selectedCategory = categories.firstOrNull { it.id == selectedCategoryId }
+    val fallbackIconKey = selectedCategory?.iconKey ?: StudyIconCatalog.defaultKeyForTopicType(topic.type)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -887,16 +925,26 @@ private fun EditTopicMetaDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("Тип темы", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+
+                Text("Иконка темы", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                StudyIconSelectorRow(
+                    selectedIconKey = selectedIconKey,
+                    fallbackIconKey = fallbackIconKey,
+                    label = if (selectedIconKey.isBlank()) "По направлению · 50 иконок" else "Выбранная иконка",
+                    onClick = { showIconPicker = true },
+                    modifier = Modifier.testTag("edit_topic_icon_selector")
+                )
+
+                Text("Направление", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TopicType.entries.forEach { type ->
-                        val color = topicTypeColor(type)
-                        val selected = selectedType == type
+                    categories.forEach { cat ->
+                        val color = categoryAccentColor(cat, topic.type)
+                        val selected = selectedCategoryId == cat.id
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { selectedType = type },
+                                .clickable { selectedCategoryId = cat.id },
                             shape = RoundedCornerShape(10.dp),
                             color = if (selected) color.copy(alpha = 0.2f) else SurfaceCard,
                             border = BorderStroke(1.dp, if (selected) color else BorderSubtle)
@@ -906,11 +954,25 @@ private fun EditTopicMetaDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = type.displayName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (selected) color else TextPrimary
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = StudyIconCatalog.iconForKey(cat.iconKey),
+                                        contentDescription = null,
+                                        tint = if (selected) color else TextMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = cat.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (selected) color else TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 Box(
                                     modifier = Modifier
                                         .size(10.dp)
@@ -959,10 +1021,18 @@ private fun EditTopicMetaDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    val mappedType = TopicType.entries.firstOrNull { it.name == selectedCategoryId }
+                        ?: if (selectedCategory?.isProgramming == true) {
+                            TopicType.PROGRAMMING_ALGORITHMS
+                        } else {
+                            topic.type
+                        }
                     onSave(
                         topic.copy(
                             title = title.trim().ifBlank { topic.title },
-                            type = selectedType,
+                            type = mappedType,
+                            categoryId = selectedCategoryId,
+                            iconKey = selectedIconKey,
                             difficulty = difficulty
                         )
                     )
@@ -974,6 +1044,19 @@ private fun EditTopicMetaDialog(
             }
         }
     )
+
+    if (showIconPicker) {
+        StudyIconPickerDialog(
+            selectedKey = selectedIconKey.ifBlank { fallbackIconKey },
+            title = "Иконка темы (50)",
+            allowResetToDefault = true,
+            onDismiss = { showIconPicker = false },
+            onSelect = { key ->
+                selectedIconKey = key
+                showIconPicker = false
+            }
+        )
+    }
 }
 
 @Composable

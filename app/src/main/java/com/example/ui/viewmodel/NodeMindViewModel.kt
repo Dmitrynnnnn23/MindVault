@@ -74,22 +74,22 @@ class NodeMindViewModel(
     private val reminderScheduler = container.reminderScheduler
 
     val topicsWithCounts: StateFlow<List<TopicWithCounts>> = repo.topicsWithCounts
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val allTopics: StateFlow<List<TopicEntity>> = repo.allTopics
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val allGapsWithTopic: StateFlow<List<GapWithTopic>> = repo.allGapsWithTopic
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val allLinks: StateFlow<List<TopicLinkEntity>> = repo.allLinks
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val telegramSyncLogs: StateFlow<List<TelegramSyncLogEntity>> = repo.telegramSyncLogs
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val settings: StateFlow<UserSettings> = settingsRepo.settingsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UserSettings())
 
     val masteryStats: StateFlow<MasteryStats> = combine(
         repo.allTopics,
@@ -97,7 +97,7 @@ class NodeMindViewModel(
         repo.allReviewLogs
     ) { topics, gapsWithTopic, logs ->
         computeMasteryStats(topics, gapsWithTopic, logs)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MasteryStats())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, MasteryStats())
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
@@ -142,6 +142,8 @@ class NodeMindViewModel(
         title: String,
         type: TopicType,
         difficulty: Int,
+        categoryId: String = type.name,
+        iconKey: String = "",
         onCreated: (Long) -> Unit = {}
     ) {
         if (title.isBlank()) {
@@ -155,13 +157,58 @@ class NodeMindViewModel(
                 difficulty = difficulty,
                 whatLearned = "",
                 whatUnderstood = "",
-                thoughts = ""
+                thoughts = "",
+                categoryId = categoryId.ifBlank { type.name },
+                iconKey = iconKey
             )
             emitMessage("Тема «${title.trim()}» создана")
             onCreated(id)
             if (settings.value.isLlmConfigured) {
                 autoBuildGraphIfLlmConnected(force = false, silent = true)
             }
+        }
+    }
+
+    fun addStudyCategory(
+        name: String,
+        iconKey: String,
+        isProgramming: Boolean,
+        onAdded: (com.example.data.preferences.StudyCategory) -> Unit = {}
+    ) {
+        if (name.isBlank()) {
+            emitMessage("Введите название направления")
+            return
+        }
+        viewModelScope.launch {
+            val created = settingsRepo.addStudyCategory(name, iconKey, isProgramming)
+            emitMessage("Направление «${created.name}» добавлено")
+            onAdded(created)
+        }
+    }
+
+    fun updateStudyCategory(
+        id: String,
+        name: String,
+        iconKey: String,
+        isProgramming: Boolean
+    ) {
+        if (name.isBlank()) {
+            emitMessage("Название направления не может быть пустым")
+            return
+        }
+        viewModelScope.launch {
+            settingsRepo.updateStudyCategory(id, name, iconKey, isProgramming)
+            emitMessage("Направление «${name.trim()}» обновлено")
+        }
+    }
+
+    fun deleteStudyCategory(id: String) {
+        viewModelScope.launch {
+            val name = settings.value.studyCategories.firstOrNull { it.id == id }?.name
+            settingsRepo.deleteStudyCategory(id)
+            emitMessage(
+                if (name != null) "Направление «$name» удалено" else "Направление удалено"
+            )
         }
     }
 
@@ -220,16 +267,16 @@ class NodeMindViewModel(
                     val outcome = telegramRepo.publishGapExplanation(topic, resolved, snippets)
                     emitMessage(
                         if (outcome.succeeded) {
-                            "Вопрос закрыт и опубликован в Telegram!"
+                            "Вопрос закрыт, записан в знания и опубликован в Telegram!"
                         } else {
-                            "Вопрос закрыт. ${outcome.message}"
+                            "Вопрос закрыт и записан в знания. ${outcome.message}"
                         }
                     )
                 } else {
-                    emitMessage("Вопрос закрыт")
+                    emitMessage("Вопрос закрыт и записан в знания")
                 }
             } else {
-                emitMessage("Вопрос закрыт и записан в статистику!")
+                emitMessage("Вопрос закрыт и записан в знания («Что понял»)")
             }
         }
     }

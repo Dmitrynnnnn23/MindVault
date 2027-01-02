@@ -76,7 +76,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.data.local.TopicEntity
 import com.example.data.local.TopicType
+import com.example.data.preferences.StudyCategory
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CodeTextStyle
 import com.example.ui.theme.CyanAccent
@@ -102,6 +104,34 @@ fun topicTypeIcon(type: TopicType): ImageVector = when (type) {
     TopicType.PROGRAMMING_ALGORITHMS -> Icons.Outlined.Code
     TopicType.MACHINE_LEARNING -> Icons.Outlined.Hub
 }
+
+fun resolveTopicCategory(topic: TopicEntity, categories: List<StudyCategory>): StudyCategory? =
+    categories.firstOrNull { it.id == topic.effectiveCategoryId }
+
+fun resolveTopicCategoryName(topic: TopicEntity, categories: List<StudyCategory>): String =
+    resolveTopicCategory(topic, categories)?.name ?: topic.type.displayName
+
+fun resolveTopicIconKey(topic: TopicEntity, categories: List<StudyCategory>): String =
+    topic.iconKey.ifBlank {
+        resolveTopicCategory(topic, categories)?.iconKey
+            ?: StudyIconCatalog.defaultKeyForTopicType(topic.type)
+    }
+
+fun resolveTopicIcon(topic: TopicEntity, categories: List<StudyCategory>): ImageVector =
+    StudyIconCatalog.iconForKey(
+        key = resolveTopicIconKey(topic, categories),
+        fallbackKey = StudyIconCatalog.defaultKeyForTopicType(topic.type)
+    )
+
+fun isTopicProgramming(topic: TopicEntity, categories: List<StudyCategory>): Boolean =
+    resolveTopicCategory(topic, categories)?.isProgramming ?: topic.type.isProgrammingType
+
+fun categoryAccentColor(category: StudyCategory?, fallbackType: TopicType): Color =
+    if (category != null) {
+        if (category.isProgramming) CyanAccent else TextPrimary
+    } else {
+        topicTypeColor(fallbackType)
+    }
 
 /**
  * Ultra-minimalist Google AI Studio icon renderer: clean thin-stroke outlined glyph without heavy rings.
@@ -263,16 +293,18 @@ fun HairlineDivider(
 @Composable
 fun TopicTypeBadge(
     type: TopicType,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    labelOverride: String? = null,
+    accentOverride: Color? = null
 ) {
-    val accent = topicTypeColor(type)
+    val accent = accentOverride ?: topicTypeColor(type)
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(6.dp),
         color = SurfaceElevated
     ) {
         Text(
-            text = type.displayName,
+            text = labelOverride?.takeIf { it.isNotBlank() } ?: type.displayName,
             style = MaterialTheme.typography.labelSmall,
             color = accent,
             maxLines = 1,

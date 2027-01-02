@@ -1,24 +1,16 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,12 +21,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
@@ -42,11 +37,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.DividerHairline
-import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WhiteAccent
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * Offline native LaTeX / math expression AST and compiler for instant formula rendering.
@@ -142,8 +138,14 @@ object MathFormulaCompiler {
     )
 
     fun parse(latex: String): MathNode {
-        val parser = Parser(latex.trim())
-        return parser.parseExpression()
+        val clean = latex.trim()
+        if (clean.isEmpty()) return MathNode.Symbol("")
+        return runCatching {
+            val parser = Parser(clean.take(512))
+            parser.parseExpression(depth = 0)
+        }.getOrElse {
+            MathNode.Symbol(clean)
+        }
     }
 
     /**
@@ -161,10 +163,15 @@ object MathFormulaCompiler {
 
     private class Parser(private val input: String) {
         private var pos = 0
+        private var steps = 0
+        private val maxSteps = 500
+        private val maxDepth = 12
 
-        fun parseExpression(stopChar: Char? = null): MathNode {
+        fun parseExpression(stopChar: Char? = null, depth: Int = 0): MathNode {
+            if (depth > maxDepth) return MathNode.Symbol("")
             val items = mutableListOf<MathNode>()
-            while (pos < input.length) {
+            while (pos < input.length && steps < maxSteps) {
+                steps++
                 val ch = input[pos]
                 if (stopChar != null && ch == stopChar) {
                     pos++
@@ -174,8 +181,14 @@ object MathFormulaCompiler {
                     pos++
                     continue
                 }
-                val atom = parseAtom() ?: continue
-                val withScripts = attachScripts(atom)
+                val beforePos = pos
+                val atom = parseAtom(depth)
+                if (pos == beforePos) {
+                    // Always advance at least one character to prevent infinite loops
+                    pos++
+                }
+                if (atom == null) continue
+                val withScripts = attachScripts(atom, depth)
                 items.add(withScripts)
             }
             return when (items.size) {
@@ -185,16 +198,20 @@ object MathFormulaCompiler {
             }
         }
 
-        private fun parseAtom(): MathNode? {
+        private fun parseAtom(depth: Int): MathNode? {
             skipSpaces()
-            if (pos >= input.length) return null
+            if (pos >= input.length || depth > maxDepth) return null
             val ch = input[pos]
             return when (ch) {
                 '{' -> {
                     pos++
-                    parseExpression(stopChar = '}')
+                    parseExpression(stopChar = '}', depth = depth + 1)
                 }
-                '\\' -> parseCommand()
+                '}' -> {
+                    pos++
+                    null
+                }
+                '\\' -> parseCommand(depth)
                 '+', '-', '=', '<', '>' -> {
                     pos++
                     val display = if (ch == '-') "−" else ch.toString()
@@ -224,9 +241,9 @@ object MathFormulaCompiler {
             }
         }
 
-        private fun parseCommand(): MathNode? {
+        private fun parseCommand(depth: Int): MathNode? {
             pos++ // skip '\'
-            if (pos >= input.length) return null
+            if (pos >= input.length || depth > maxDepth) return null
             val first = input[pos]
             if (!first.isLetter()) {
                 pos++
@@ -239,17 +256,17 @@ object MathFormulaCompiler {
 
             return when (cmd) {
                 "frac", "dfrac", "tfrac" -> {
-                    val num = parseGroupOrAtom()
-                    val den = parseGroupOrAtom()
+                    val num = parseGroupOrAtom(depth + 1)
+                    val den = parseGroupOrAtom(depth + 1)
                     MathNode.Fraction(num, den)
                 }
                 "sqrt" -> {
                     skipSpaces()
                     val degree = if (pos < input.length && input[pos] == '[') {
                         pos++
-                        parseExpression(stopChar = ']')
+                        parseExpression(stopChar = ']', depth = depth + 1)
                     } else null
-                    val radicand = parseGroupOrAtom()
+                    val radicand = parseGroupOrAtom(depth + 1)
                     MathNode.Sqrt(radicand, degree)
                 }
                 "left", "right" -> {
@@ -260,7 +277,7 @@ object MathFormulaCompiler {
                             pos++
                             null
                         } else if (delim == '\\') {
-                            parseCommand()
+                            parseCommand(depth + 1)
                         } else {
                             pos++
                             MathNode.Symbol(delim.toString())
@@ -281,24 +298,26 @@ object MathFormulaCompiler {
                     MathNode.Symbol(mapped, bold = true, isAccentColor = true)
                 }
                 in accents -> {
-                    val base = parseGroupOrAtom()
+                    val base = parseGroupOrAtom(depth + 1)
                     MathNode.Accent(base, accents[cmd] ?: "^")
                 }
                 in bigOps -> {
                     val sym = bigOps[cmd] ?: cmd
                     var lower: MathNode? = null
                     var upper: MathNode? = null
-                    while (true) {
+                    var guard = 0
+                    while (guard < 4) {
+                        guard++
                         skipSpaces()
                         if (pos >= input.length) break
                         when (input[pos]) {
                             '_' -> {
                                 pos++
-                                lower = parseGroupOrAtom()
+                                lower = parseGroupOrAtom(depth + 1)
                             }
                             '^' -> {
                                 pos++
-                                upper = parseGroupOrAtom()
+                                upper = parseGroupOrAtom(depth + 1)
                             }
                             else -> return MathNode.BigOp(sym, lower, upper)
                         }
@@ -317,21 +336,23 @@ object MathFormulaCompiler {
             }
         }
 
-        private fun attachScripts(base: MathNode): MathNode {
-            if (base is MathNode.BigOp) return base
+        private fun attachScripts(base: MathNode, depth: Int): MathNode {
+            if (base is MathNode.BigOp || depth > maxDepth) return base
             var sub: MathNode? = null
             var sup: MathNode? = null
-            while (true) {
+            var guard = 0
+            while (guard < 4) {
+                guard++
                 skipSpaces()
                 if (pos >= input.length) break
                 when (input[pos]) {
                     '_' -> {
                         pos++
-                        sub = parseGroupOrAtom()
+                        sub = parseGroupOrAtom(depth + 1)
                     }
                     '^' -> {
                         pos++
-                        sup = parseGroupOrAtom()
+                        sup = parseGroupOrAtom(depth + 1)
                     }
                     else -> break
                 }
@@ -343,14 +364,14 @@ object MathFormulaCompiler {
             }
         }
 
-        private fun parseGroupOrAtom(): MathNode {
+        private fun parseGroupOrAtom(depth: Int): MathNode {
             skipSpaces()
-            if (pos >= input.length) return MathNode.Symbol("")
+            if (pos >= input.length || depth > maxDepth) return MathNode.Symbol("")
             return if (input[pos] == '{') {
                 pos++
-                parseExpression(stopChar = '}')
+                parseExpression(stopChar = '}', depth = depth + 1)
             } else {
-                parseAtom() ?: MathNode.Symbol("")
+                parseAtom(depth) ?: MathNode.Symbol("")
             }
         }
 
@@ -368,7 +389,8 @@ object MathFormulaCompiler {
                     }
                     pos++
                 }
-                input.substring(start, (pos - 1).coerceAtLeast(start))
+                val endIdx = if (depth == 0) (pos - 1).coerceAtLeast(start) else pos
+                input.substring(start, endIdx)
             } else {
                 val c = input[pos]
                 pos++
@@ -385,17 +407,26 @@ object MathFormulaCompiler {
 /**
  * Renders a compiled LaTeX expression natively with stacked fractions, radical signs,
  * big operator limits, subscripts, and superscripts.
+ *
+ * Set [scrollable] = false when placed inside an already-horizontally-scrolling container
+ * (such as LazyRow) or a wrap container (such as FlowRow) to prevent nested scroll crashes.
  */
 @Composable
 fun CompiledMathFormula(
     latex: String,
     modifier: Modifier = Modifier,
     fontSize: TextUnit = 16.sp,
-    color: Color = TextPrimary
+    color: Color = TextPrimary,
+    scrollable: Boolean = true
 ) {
     val ast = remember(latex) { MathFormulaCompiler.parse(latex) }
+    val boxModifier = if (scrollable) {
+        modifier.horizontalScroll(rememberScrollState())
+    } else {
+        modifier
+    }
     Box(
-        modifier = modifier.horizontalScroll(rememberScrollState()),
+        modifier = boxModifier,
         contentAlignment = Alignment.CenterStart
     ) {
         RenderMathNode(node = ast, fontSize = fontSize, color = color)
@@ -408,6 +439,7 @@ private fun RenderMathNode(
     fontSize: TextUnit,
     color: Color
 ) {
+    val safeFontSize = fontSize.value.coerceAtLeast(9f).sp
     when (node) {
         is MathNode.RowGroup -> {
             Row(
@@ -415,7 +447,7 @@ private fun RenderMathNode(
                 horizontalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 node.children.forEach { child ->
-                    RenderMathNode(node = child, fontSize = fontSize, color = color)
+                    RenderMathNode(node = child, fontSize = safeFontSize, color = color)
                 }
             }
         }
@@ -423,8 +455,8 @@ private fun RenderMathNode(
             if (node.text.isNotEmpty()) {
                 Text(
                     text = node.text,
-                    fontSize = fontSize,
-                    lineHeight = (fontSize.value * 1.25f).sp,
+                    fontSize = safeFontSize,
+                    lineHeight = (safeFontSize.value * 1.25f).sp,
                     fontStyle = if (node.italic) FontStyle.Italic else FontStyle.Normal,
                     fontWeight = if (node.bold) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (node.isAccentColor) CyanAccent else color,
@@ -433,35 +465,66 @@ private fun RenderMathNode(
             }
         }
         is MathNode.Fraction -> {
-            val childSize = (fontSize.value * 0.80f).coerceAtLeast(10f).sp
-            Column(
+            val childSize = (safeFontSize.value * 0.80f).coerceAtLeast(10f).sp
+            val density = LocalDensity.current
+            val horizPadPx = with(density) { 4.dp.roundToPx() }
+            val gapPx = with(density) { 2.dp.roundToPx() }
+            val barThicknessPx = with(density) { 1.2.dp.toPx() }
+            val minWidthPx = with(density) { 16.dp.roundToPx() }
+            val barColor = color.copy(alpha = 0.88f)
+
+            // Custom Layout: avoids IntrinsicSize & fillMaxWidth crashes inside LazyRow/FlowRow/horizontalScroll
+            val barCenterYRef = remember { floatArrayOf(0f) }
+            Layout(
                 modifier = Modifier
                     .padding(horizontal = 3.dp)
-                    .width(IntrinsicSize.Max),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    RenderMathNode(node = node.numerator, fontSize = childSize, color = color)
+                    .drawBehind {
+                        val barY = barCenterYRef[0]
+                        if (barY > 0f && size.width > 0f) {
+                            drawLine(
+                                color = barColor,
+                                start = Offset(0f, barY),
+                                end = Offset(size.width, barY),
+                                strokeWidth = barThicknessPx,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                    },
+                content = {
+                    Box(contentAlignment = Alignment.Center) {
+                        RenderMathNode(node = node.numerator, fontSize = childSize, color = color)
+                    }
+                    Box(contentAlignment = Alignment.Center) {
+                        RenderMathNode(node = node.denominator, fontSize = childSize, color = color)
+                    }
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.1.dp)
-                        .background(color.copy(alpha = 0.85f))
-                )
-                Box(
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    RenderMathNode(node = node.denominator, fontSize = childSize, color = color)
+            ) { measurables, constraints ->
+                val loose = constraints.copy(minWidth = 0, minHeight = 0)
+                val numPlaceable = measurables[0].measure(loose)
+                val denPlaceable = measurables[1].measure(loose)
+                val barH = barThicknessPx.roundToInt().coerceAtLeast(1)
+                val width = max(max(numPlaceable.width, denPlaceable.width), minWidthPx) + horizPadPx * 2
+                val height = numPlaceable.height + gapPx + barH + gapPx + denPlaceable.height
+                barCenterYRef[0] = numPlaceable.height + gapPx + barH / 2f
+
+                layout(width, height) {
+                    val numX = (width - numPlaceable.width) / 2
+                    val denX = (width - denPlaceable.width) / 2
+                    numPlaceable.placeRelative(numX, 0)
+                    denPlaceable.placeRelative(denX, numPlaceable.height + gapPx + barH + gapPx)
                 }
             }
         }
         is MathNode.Sqrt -> {
-            val degSize = (fontSize.value * 0.62f).coerceAtLeast(9f).sp
+            val degSize = (safeFontSize.value * 0.62f).coerceAtLeast(9f).sp
+            val density = LocalDensity.current
+            val hookWidthPx = with(density) { 12.dp.roundToPx() }
+            val topBarPadPx = with(density) { 3.dp.roundToPx() }
+            val rightPadPx = with(density) { 4.dp.roundToPx() }
+            val bottomPadPx = with(density) { 2.dp.roundToPx() }
+            val strokePx = with(density) { 1.3.dp.toPx() }
+            val minContentWidthPx = with(density) { 12.dp.roundToPx() }
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(horizontal = 2.dp)
@@ -471,49 +534,50 @@ private fun RenderMathNode(
                         RenderMathNode(node = node.degree, fontSize = degSize, color = color)
                     }
                 }
-                Row(
-                    modifier = Modifier.height(IntrinsicSize.Min),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Canvas(
-                        modifier = Modifier
-                            .width(12.dp)
-                            .fillMaxHeight()
-                    ) {
-                        val path = Path().apply {
-                            moveTo(1f, size.height * 0.56f)
-                            lineTo(size.width * 0.36f, size.height * 0.52f)
-                            lineTo(size.width * 0.62f, size.height * 0.92f)
-                            lineTo(size.width, 1.5f)
-                        }
-                        drawPath(
-                            path = path,
-                            color = color,
-                            style = Stroke(
-                                width = 2.2f,
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
+                // Custom Layout + drawBehind radical & vinculum: zero IntrinsicSize, zero Canvas(fillMaxHeight)
+                Layout(
+                    modifier = Modifier.drawBehind {
+                        if (size.width > hookWidthPx && size.height > 2f) {
+                            val topY = strokePx * 0.8f
+                            val hookW = hookWidthPx.toFloat()
+                            val path = Path().apply {
+                                moveTo(1f, size.height * 0.56f)
+                                lineTo(hookW * 0.36f, size.height * 0.52f)
+                                lineTo(hookW * 0.62f, size.height * 0.92f)
+                                lineTo(hookW, topY)
+                                lineTo(size.width, topY)
+                            }
+                            drawPath(
+                                path = path,
+                                color = color.copy(alpha = 0.92f),
+                                style = Stroke(
+                                    width = strokePx,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
                             )
-                        )
-                    }
-                    Column(modifier = Modifier.width(IntrinsicSize.Max)) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(1.2.dp)
-                                .background(color.copy(alpha = 0.9f))
-                        )
-                        Box(modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
-                            RenderMathNode(node = node.radicand, fontSize = fontSize, color = color)
                         }
+                    },
+                    content = {
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            RenderMathNode(node = node.radicand, fontSize = safeFontSize, color = color)
+                        }
+                    }
+                ) { measurables, constraints ->
+                    val loose = constraints.copy(minWidth = 0, minHeight = 0)
+                    val contentPlaceable = measurables[0].measure(loose)
+                    val width = hookWidthPx + max(contentPlaceable.width, minContentWidthPx) + rightPadPx
+                    val height = topBarPadPx + max(contentPlaceable.height, 14) + bottomPadPx
+                    layout(width, height) {
+                        contentPlaceable.placeRelative(hookWidthPx + 2, topBarPadPx)
                     }
                 }
             }
         }
         is MathNode.Script -> {
-            val scriptSize = (fontSize.value * 0.70f).coerceAtLeast(9.5f).sp
+            val scriptSize = (safeFontSize.value * 0.70f).coerceAtLeast(9.5f).sp
             Row(verticalAlignment = Alignment.CenterVertically) {
-                RenderMathNode(node = node.base, fontSize = fontSize, color = color)
+                RenderMathNode(node = node.base, fontSize = safeFontSize, color = color)
                 Column(
                     verticalArrangement = Arrangement.spacedBy(0.dp),
                     modifier = Modifier.padding(start = 1.dp)
@@ -532,8 +596,8 @@ private fun RenderMathNode(
             }
         }
         is MathNode.BigOp -> {
-            val limitSize = (fontSize.value * 0.66f).coerceAtLeast(9.5f).sp
-            val opSize = if (node.symbol == "lim") fontSize else (fontSize.value * 1.38f).sp
+            val limitSize = (safeFontSize.value * 0.66f).coerceAtLeast(9.5f).sp
+            val opSize = if (node.symbol == "lim") safeFontSize else (safeFontSize.value * 1.38f).sp
             Column(
                 modifier = Modifier.padding(horizontal = 3.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -558,12 +622,12 @@ private fun RenderMathNode(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = node.mark,
-                    fontSize = (fontSize.value * 0.72f).coerceAtLeast(9f).sp,
-                    lineHeight = (fontSize.value * 0.65f).sp,
+                    fontSize = (safeFontSize.value * 0.72f).coerceAtLeast(9f).sp,
+                    lineHeight = (safeFontSize.value * 0.65f).sp,
                     color = CyanAccent,
                     modifier = Modifier.offset(y = 3.dp)
                 )
-                RenderMathNode(node = node.base, fontSize = fontSize, color = color)
+                RenderMathNode(node = node.base, fontSize = safeFontSize, color = color)
             }
         }
     }
@@ -593,7 +657,7 @@ private fun parseInlineSegments(line: String): List<InlineSegment> {
 
 /**
  * Renders rich note text with:
- * - Hierarchical notes bullets & nested sub-points (•, ◦, ▪, -, *, 1.)
+ * - Hierarchical notes bullets (•) & nested dash sub-points (–)
  * - Block compiled LaTeX formulas ($$ ... $$)
  * - Inline compiled LaTeX formulas ($ ... $)
  */
@@ -636,7 +700,8 @@ fun RichNoteContent(
                             CompiledMathFormula(
                                 latex = elem.latex,
                                 fontSize = 16.sp,
-                                color = WhiteAccent
+                                color = WhiteAccent,
+                                scrollable = true
                             )
                         }
                     }
@@ -653,7 +718,7 @@ fun RichNoteContent(
                             Text(
                                 text = elem.bulletMarker,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = if (elem.indentLevel == 0) CyanAccent else TextSecondary,
+                                color = if (elem.indentLevel == 0 && elem.bulletMarker == "•") CyanAccent else TextSecondary,
                                 modifier = Modifier
                                     .widthIn(min = 18.dp)
                                     .padding(end = 6.dp)
@@ -697,6 +762,7 @@ fun RichNoteContent(
                                                     latex = seg.latex,
                                                     fontSize = 14.sp,
                                                     color = WhiteAccent,
+                                                    scrollable = false,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
@@ -758,20 +824,19 @@ private fun parseTextChunkLines(chunk: String, out: MutableList<RichElement>) {
         val numberedMatch = Regex("""^(\d+[.)])\s+(.*)$""").find(trimmed)
         when {
             trimmed.startsWith("• ") -> out.add(
-                RichElement.TextLine(indentLevel, "•", trimmed.removePrefix("• "))
+                RichElement.TextLine(indentLevel, if (indentLevel == 0) "•" else "–", trimmed.removePrefix("• "))
+            )
+            trimmed.startsWith("– ") || trimmed.startsWith("— ") || trimmed.startsWith("- ") -> out.add(
+                RichElement.TextLine(indentLevel.coerceAtLeast(1), "–", trimmed.drop(2))
             )
             trimmed.startsWith("◦ ") -> out.add(
-                RichElement.TextLine(indentLevel.coerceAtLeast(1), "◦", trimmed.removePrefix("◦ "))
+                RichElement.TextLine(indentLevel.coerceAtLeast(1), "–", trimmed.removePrefix("◦ "))
             )
             trimmed.startsWith("▪ ") -> out.add(
-                RichElement.TextLine(indentLevel.coerceAtLeast(2), "▪", trimmed.removePrefix("▪ "))
+                RichElement.TextLine(indentLevel.coerceAtLeast(2), "–", trimmed.removePrefix("▪ "))
             )
-            trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
-                val marker = when (indentLevel) {
-                    0 -> "•"
-                    1 -> "◦"
-                    else -> "▪"
-                }
+            trimmed.startsWith("* ") -> {
+                val marker = if (indentLevel == 0) "•" else "–"
                 out.add(RichElement.TextLine(indentLevel, marker, trimmed.drop(2)))
             }
             numberedMatch != null -> out.add(
